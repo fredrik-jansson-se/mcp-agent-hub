@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 // T003: Message struct — receiver is excluded (filter field, not returned to caller)
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 struct Message {
     id: uuid::Uuid,
     sender: String,
@@ -68,12 +68,12 @@ impl MailboxServer {
                 "sender, receiver, and content must be non-empty",
             )]);
         }
-        match sqlx::query(
+        match sqlx::query!(
             "INSERT INTO mcpmailbox.messages (sender, receiver, content) VALUES ($1, $2, $3)",
+            params.sender,
+            params.receiver,
+            params.content,
         )
-        .bind(&params.sender)
-        .bind(&params.receiver)
-        .bind(&params.content)
         .execute(&self.pool)
         .await
         {
@@ -93,13 +93,14 @@ impl MailboxServer {
         if params.receiver.is_empty() {
             return CallToolResult::error(vec![Content::text("receiver must be non-empty")]);
         }
-        match sqlx::query_as::<_, Message>(
+        match sqlx::query_as!(
+            Message,
             "SELECT id, sender, content, sent_at \
              FROM mcpmailbox.messages \
              WHERE receiver = $1 \
              ORDER BY sent_at ASC",
+            params.receiver,
         )
-        .bind(&params.receiver)
         .fetch_all(&self.pool)
         .await
         {
@@ -122,6 +123,7 @@ impl ServerHandler for MailboxServer {}
 
 #[tokio::main]
 async fn main() {
+    let _ = dotenvy::dotenv();
     let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
         eprintln!("DATABASE_URL environment variable is not set");
         std::process::exit(1);
@@ -144,10 +146,11 @@ async fn main() {
     );
 
     let router = axum::Router::new().nest_service("/mcp", service);
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
+    let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
         .unwrap_or_else(|e| {
-            eprintln!("Failed to bind to port 8080: {e}");
+            eprintln!("Failed to bind to port {port}: {e}");
             std::process::exit(1);
         });
 
