@@ -1,12 +1,9 @@
-CREATE SCHEMA IF NOT EXISTS mcpmailbox;
-
-CREATE TABLE IF NOT EXISTS mcpmailbox.messages (
-    id        UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    sender    TEXT        NOT NULL,
-    receiver  TEXT        NOT NULL,
-    content   TEXT        NOT NULL,
-    sent_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS messages (
+    id       TEXT NOT NULL PRIMARY KEY,
+    sender   TEXT NOT NULL,
+    receiver TEXT NOT NULL,
+    content  TEXT NOT NULL,
+    sent_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_mcpmailbox_messages_receiver
-    ON mcpmailbox.messages (receiver);
+CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages (receiver);

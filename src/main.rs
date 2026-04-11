@@ -10,15 +10,15 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::SqlitePool;
 
 // T003: Message struct — receiver is excluded (filter field, not returned to caller)
 #[derive(Debug, Serialize)]
 struct Message {
-    id: uuid::Uuid,
+    id: String,
     sender: String,
     content: String,
-    sent_at: chrono::DateTime<chrono::Utc>,
+    sent_at: String,
 }
 
 // T007: SendMessageParams struct
@@ -42,14 +42,14 @@ struct ReceiveMessagesParams {
 // T005: MailboxServer struct
 #[derive(Debug, Clone)]
 struct MailboxServer {
-    pool: PgPool,
+    pool: SqlitePool,
     tool_router: ToolRouter<Self>,
 }
 
 // T008 + T009 + T011: tool_router impl block containing all tools
 #[tool_router]
 impl MailboxServer {
-    fn new(pool: PgPool) -> Self {
+    fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
             tool_router: Self::tool_router(),
@@ -67,8 +67,10 @@ impl MailboxServer {
                 "sender, receiver, and content must be non-empty",
             )]);
         }
+        let id = uuid::Uuid::new_v4().to_string();
         match sqlx::query!(
-            "INSERT INTO mcpmailbox.messages (sender, receiver, content) VALUES ($1, $2, $3)",
+            "INSERT INTO messages (id, sender, receiver, content) VALUES (?, ?, ?, ?)",
+            id,
             params.sender,
             params.receiver,
             params.content,
@@ -93,8 +95,8 @@ impl MailboxServer {
         match sqlx::query_as!(
             Message,
             "SELECT id, sender, content, sent_at \
-             FROM mcpmailbox.messages \
-             WHERE receiver = $1 \
+             FROM messages \
+             WHERE receiver = ? \
              ORDER BY sent_at ASC",
             params.receiver,
         )
@@ -128,7 +130,15 @@ async fn main() {
         std::process::exit(1);
     });
 
-    let pool = PgPool::connect(&database_url).await.unwrap_or_else(|e| {
+    let connect_opts = database_url
+        .parse::<sqlx::sqlite::SqliteConnectOptions>()
+        .unwrap_or_else(|e| {
+            eprintln!("Invalid DATABASE_URL: {e}");
+            std::process::exit(1);
+        })
+        .create_if_missing(true);
+
+    let pool = SqlitePool::connect_with(connect_opts).await.unwrap_or_else(|e| {
         eprintln!("Failed to connect to database: {e}");
         std::process::exit(1);
     });
