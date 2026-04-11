@@ -5,8 +5,7 @@ use rmcp::{
     model::{CallToolResult, Content},
     tool, tool_handler, tool_router,
     transport::streamable_http_server::{
-        StreamableHttpServerConfig, StreamableHttpService,
-        session::local::LocalSessionManager,
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     },
 };
 use schemars::JsonSchema;
@@ -83,9 +82,7 @@ impl MailboxServer {
     }
 
     /// Retrieve all messages addressed to a named receiver, oldest first.
-    #[tool(
-        description = "Retrieve all messages for a named receiver, ordered oldest-first."
-    )]
+    #[tool(description = "Retrieve all messages for a named receiver, ordered oldest-first.")]
     async fn receive_messages(
         &self,
         Parameters(params): Parameters<ReceiveMessagesParams>,
@@ -124,6 +121,8 @@ impl ServerHandler for MailboxServer {}
 #[tokio::main]
 async fn main() {
     let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt::init();
+
     let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
         eprintln!("DATABASE_URL environment variable is not set");
         std::process::exit(1);
@@ -142,11 +141,12 @@ async fn main() {
     let service = StreamableHttpService::new(
         move || Ok(MailboxServer::new(pool.clone())),
         LocalSessionManager::default().into(),
-        StreamableHttpServerConfig::default(),
+        StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
 
     let router = axum::Router::new().nest_service("/mcp", service);
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
+    tracing::info!("MCP at 0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
         .unwrap_or_else(|e| {
