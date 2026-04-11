@@ -1,0 +1,8 @@
+[package]
+name = "mcp-mailbox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+sqlx = { version = "0.8.6", features = ["postgres"] }
+tokio = "1.51.1"
