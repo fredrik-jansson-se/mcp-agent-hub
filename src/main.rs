@@ -1,3 +1,158 @@
-fn main() {
-    println!("Hello, world!");
+use rmcp::{
+    ServerHandler,
+    handler::server::router::tool::ToolRouter,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, Content},
+    tool, tool_handler, tool_router,
+    transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService,
+        session::local::LocalSessionManager,
+    },
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+
+// T003: Message struct — receiver is excluded (filter field, not returned to caller)
+#[derive(Debug, Serialize, sqlx::FromRow)]
+struct Message {
+    id: uuid::Uuid,
+    sender: String,
+    content: String,
+    sent_at: chrono::DateTime<chrono::Utc>,
+}
+
+// T007: SendMessageParams struct
+#[derive(Debug, Deserialize, JsonSchema)]
+struct SendMessageParams {
+    /// The name or identifier of the message sender.
+    sender: String,
+    /// The name or identifier of the intended recipient.
+    receiver: String,
+    /// The message body.
+    content: String,
+}
+
+// T010: ReceiveMessagesParams struct
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReceiveMessagesParams {
+    /// The name or identifier of the recipient to fetch messages for.
+    receiver: String,
+}
+
+// T005: MailboxServer struct
+#[derive(Debug, Clone)]
+struct MailboxServer {
+    pool: PgPool,
+    tool_router: ToolRouter<Self>,
+}
+
+// T008 + T009 + T011: tool_router impl block containing all tools
+#[tool_router]
+impl MailboxServer {
+    fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Send a message from a sender to a named receiver's mailbox.
+    #[tool(description = "Send a message to a named receiver's mailbox.")]
+    async fn send_message(
+        &self,
+        Parameters(params): Parameters<SendMessageParams>,
+    ) -> CallToolResult {
+        if params.sender.is_empty() || params.receiver.is_empty() || params.content.is_empty() {
+            return CallToolResult::error(vec![Content::text(
+                "sender, receiver, and content must be non-empty",
+            )]);
+        }
+        match sqlx::query(
+            "INSERT INTO mcpmailbox.messages (sender, receiver, content) VALUES ($1, $2, $3)",
+        )
+        .bind(&params.sender)
+        .bind(&params.receiver)
+        .bind(&params.content)
+        .execute(&self.pool)
+        .await
+        {
+            Ok(_) => CallToolResult::success(vec![Content::text("Message sent")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Retrieve all messages addressed to a named receiver, oldest first.
+    #[tool(
+        description = "Retrieve all messages for a named receiver, ordered oldest-first."
+    )]
+    async fn receive_messages(
+        &self,
+        Parameters(params): Parameters<ReceiveMessagesParams>,
+    ) -> CallToolResult {
+        if params.receiver.is_empty() {
+            return CallToolResult::error(vec![Content::text("receiver must be non-empty")]);
+        }
+        match sqlx::query_as::<_, Message>(
+            "SELECT id, sender, content, sent_at \
+             FROM mcpmailbox.messages \
+             WHERE receiver = $1 \
+             ORDER BY sent_at ASC",
+        )
+        .bind(&params.receiver)
+        .fetch_all(&self.pool)
+        .await
+        {
+            Ok(messages) => match serde_json::to_string(&messages) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+}
+
+// T012: ServerHandler impl with custom server info
+#[tool_handler(
+    router = self.tool_router,
+    name = "mcp-mailbox",
+    version = "0.1.0"
+)]
+impl ServerHandler for MailboxServer {}
+
+#[tokio::main]
+async fn main() {
+    let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        eprintln!("DATABASE_URL environment variable is not set");
+        std::process::exit(1);
+    });
+
+    let pool = PgPool::connect(&database_url).await.unwrap_or_else(|e| {
+        eprintln!("Failed to connect to database: {e}");
+        std::process::exit(1);
+    });
+
+    if let Err(e) = sqlx::migrate!().run(&pool).await {
+        eprintln!("Failed to run database migrations: {e}");
+        std::process::exit(1);
+    }
+
+    let service = StreamableHttpService::new(
+        move || Ok(MailboxServer::new(pool.clone())),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default(),
+    );
+
+    let router = axum::Router::new().nest_service("/mcp", service);
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("Failed to bind to port 8080: {e}");
+            std::process::exit(1);
+        });
+
+    if let Err(e) = axum::serve(listener, router).await {
+        eprintln!("Server error: {e}");
+        std::process::exit(1);
+    }
 }
