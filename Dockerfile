@@ -13,7 +13,7 @@ COPY . ./
 RUN --mount=type=cache,target=/app/target/ \
     --mount=type=cache,target=/usr/local/cargo/git/db \
     --mount=type=cache,target=/usr/local/cargo/registry/ \
-    cargo build --release && cp target/release/mcp-mailbox .
+    cargo build --release && cp target/release/mcp-agent-hub .
 # Copy the app from the case, otherwise it's not available below
 
 ####################################################################################################
@@ -29,7 +29,7 @@ RUN apk update && \
 
 RUN update-ca-certificates
 
-ENV USER=mcp-mailbox
+ENV USER=mcp-agent-hub
 ENV UID=10001
 RUN adduser \
     --disabled-password \
@@ -56,10 +56,10 @@ COPY --from=files --chown=10001:1000 \
 COPY --from=files --chown=10001:1000 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=files --chown=10001:1000 /usr/share/zoneinfo /usr/share/zoneinfo
 
-COPY --from=builder /app/mcp-mailbox /bin/mcp-mailbox
+COPY --from=builder /app/mcp-agent-hub /bin/mcp-agent-hub
 
 # Use an unprivileged user.
-USER mcp-mailbox:mcp-mailbox
+USER mcp-agent-hub:mcp-agent-hub
 
 WORKDIR /data
 WORKDIR /app
@@ -70,4 +70,4 @@ ENV HTTP_PORT=22001
 
 VOLUME /data
 
-ENTRYPOINT ["/bin/mcp-mailbox"]
+ENTRYPOINT ["/bin/mcp-agent-hub"]

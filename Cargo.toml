@@ -1,7 +1,10 @@
 [package]
-name = "mcp-mailbox"
+name = "mcp-agent-hub"
 version = "0.1.0"
 edition = "2024"
+
+[lib]
+name = "mcp_agent_hub"
 
 [dependencies]
 rmcp = { version = "1.4.0", features = [

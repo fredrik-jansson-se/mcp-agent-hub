@@ -1,4 +1,4 @@
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    mcp_mailbox::run().await
+    mcp_agent_hub::run().await
 }

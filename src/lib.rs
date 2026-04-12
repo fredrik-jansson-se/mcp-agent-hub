@@ -46,6 +46,18 @@ pub struct ReceiveMessagesParams {
     pub receiver: String,
     /// Optional filter: return only messages with this thread_id.
     pub thread_id: Option<String>,
+    /// How long to wait for messages in seconds (1–300). Defaults to 30 if omitted.
+    pub timeout_seconds: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GetStatsResponse {
+    /// Unread message count per recipient. Recipients with zero unread messages are omitted.
+    pub mailboxes: std::collections::HashMap<String, i64>,
+    /// Task count per status. Statuses with zero tasks are omitted.
+    pub tasks: std::collections::HashMap<String, i64>,
+    /// Advisory note for diagnosing stuck messages.
+    pub note: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -256,63 +268,94 @@ impl MailboxServer {
             return CallToolResult::error(vec![Content::text("receiver must be non-empty")]);
         }
 
-        let result = match params.thread_id {
-            Some(ref tid) => {
-                let msgs = sqlx::query_as!(
-                    Message,
-                    "SELECT id, sender, content, sent_at, thread_id \
-                     FROM messages \
-                     WHERE receiver = ? AND thread_id = ? AND read = 0 \
-                     ORDER BY sent_at ASC",
-                    params.receiver,
-                    tid,
-                )
-                .fetch_all(&self.pool)
-                .await;
-                if let Ok(ref m) = msgs
-                    && !m.is_empty()
-                {
-                    let _ = sqlx::query!(
-                        "UPDATE messages SET read = 1 WHERE receiver = ? AND thread_id = ?",
-                        params.receiver,
-                        tid,
-                    )
-                    .execute(&self.pool)
-                    .await;
-                }
-                msgs
+        let timeout = match params.timeout_seconds {
+            Some(0) | Some(301..) => {
+                return CallToolResult::error(vec![Content::text(
+                    "timeout_seconds must be between 1 and 300",
+                )]);
             }
-            None => {
-                let msgs = sqlx::query_as!(
-                    Message,
-                    "SELECT id, sender, content, sent_at, thread_id \
-                     FROM messages \
-                     WHERE receiver = ? AND read = 0 \
-                     ORDER BY sent_at ASC",
-                    params.receiver,
-                )
-                .fetch_all(&self.pool)
-                .await;
-                if let Ok(ref m) = msgs
-                    && !m.is_empty()
-                {
-                    let _ = sqlx::query!(
-                        "UPDATE messages SET read = 1 WHERE receiver = ?",
-                        params.receiver,
-                    )
-                    .execute(&self.pool)
-                    .await;
-                }
-                msgs
-            }
+            Some(n) => n,
+            None => 30,
         };
 
-        match result {
-            Ok(messages) => match serde_json::to_string(&messages) {
+        let pool = self.pool.clone();
+        let receiver = params.receiver.clone();
+        let thread_id = params.thread_id.clone();
+
+        let poll_result = tokio::time::timeout(
+            std::time::Duration::from_secs(u64::from(timeout)),
+            async {
+                loop {
+                    let result = match thread_id {
+                        Some(ref tid) => {
+                            let msgs = sqlx::query_as!(
+                                Message,
+                                "SELECT id, sender, content, sent_at, thread_id \
+                                 FROM messages \
+                                 WHERE receiver = ? AND thread_id = ? AND read = 0 \
+                                 ORDER BY sent_at ASC",
+                                receiver,
+                                tid,
+                            )
+                            .fetch_all(&pool)
+                            .await;
+                            if let Ok(ref m) = msgs
+                                && !m.is_empty()
+                            {
+                                let _ = sqlx::query!(
+                                    "UPDATE messages SET read = 1 WHERE receiver = ? AND thread_id = ?",
+                                    receiver,
+                                    tid,
+                                )
+                                .execute(&pool)
+                                .await;
+                            }
+                            msgs
+                        }
+                        None => {
+                            let msgs = sqlx::query_as!(
+                                Message,
+                                "SELECT id, sender, content, sent_at, thread_id \
+                                 FROM messages \
+                                 WHERE receiver = ? AND read = 0 \
+                                 ORDER BY sent_at ASC",
+                                receiver,
+                            )
+                            .fetch_all(&pool)
+                            .await;
+                            if let Ok(ref m) = msgs
+                                && !m.is_empty()
+                            {
+                                let _ = sqlx::query!(
+                                    "UPDATE messages SET read = 1 WHERE receiver = ?",
+                                    receiver,
+                                )
+                                .execute(&pool)
+                                .await;
+                            }
+                            msgs
+                        }
+                    };
+
+                    match result {
+                        Ok(msgs) if !msgs.is_empty() => return Ok(msgs),
+                        Ok(_) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            },
+        )
+        .await;
+
+        match poll_result {
+            Ok(Ok(messages)) => match serde_json::to_string(&messages) {
                 Ok(json) => CallToolResult::success(vec![Content::text(json)]),
                 Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
             },
-            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            Ok(Err(e)) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            Err(_elapsed) => CallToolResult::success(vec![Content::text("[]")]),
         }
     }
 
@@ -400,6 +443,49 @@ impl MailboxServer {
                 "Timeout waiting for reply on thread {}",
                 params.thread_id
             ))]),
+        }
+    }
+
+    /// Return a diagnostic snapshot: unread message counts per recipient and task counts per status.
+    #[tool(description = "Return a diagnostic snapshot: unread message counts per recipient and task counts per status.")]
+    pub async fn get_stats(&self) -> CallToolResult {
+        let mailbox_rows = sqlx::query!(
+            "SELECT receiver, COUNT(*) AS cnt FROM messages WHERE read = 0 GROUP BY receiver ORDER BY receiver",
+        )
+        .fetch_all(&self.pool)
+        .await;
+
+        let mailboxes = match mailbox_rows {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|r| (r.receiver, r.cnt))
+                .collect::<std::collections::HashMap<String, i64>>(),
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+
+        let task_rows = sqlx::query!(
+            "SELECT status, COUNT(*) AS cnt FROM tasks GROUP BY status",
+        )
+        .fetch_all(&self.pool)
+        .await;
+
+        let tasks = match task_rows {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|r| (r.status, r.cnt))
+                .collect::<std::collections::HashMap<String, i64>>(),
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+
+        let response = GetStatsResponse {
+            mailboxes,
+            tasks,
+            note: "A non-zero mailbox depth usually means the recipient is not currently listening, or the message was sent to the wrong recipient name.".to_string(),
+        };
+
+        match serde_json::to_string(&response) {
+            Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
 

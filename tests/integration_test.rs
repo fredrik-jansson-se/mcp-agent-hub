@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use mcp_mailbox::{
-    BroadcastParams, GetHistoryParams, MailboxServer, ReceiveMessagesParams, RegisterAgentParams,
-    SendAndWaitParams, SendMessageParams, ask_human::AskHumanState,
+use mcp_agent_hub::{
+    BroadcastParams, GetHistoryParams, GetStatsResponse, MailboxServer, ReceiveMessagesParams,
+    RegisterAgentParams, SendAndWaitParams, SendMessageParams, ask_human::AskHumanState,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use sqlx::SqlitePool;
@@ -78,6 +78,7 @@ async fn us1_send_with_thread_id_and_filter() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: Some("req-42".into()),
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -91,6 +92,7 @@ async fn us1_send_with_thread_id_and_filter() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -118,6 +120,7 @@ async fn us1_thread_id_field_in_returned_messages() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "b".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -160,6 +163,7 @@ async fn us1_receive_returns_empty_for_wrong_thread() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "b".into(),
             thread_id: Some("thread-B".into()),
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -415,6 +419,7 @@ async fn us5_broadcast_reaches_all_non_sender_agents() {
             s.wait_for_message(Parameters(ReceiveMessagesParams {
                 receiver: recipient.into(),
                 thread_id: None,
+                timeout_seconds: None,
             }))
             .await,
         );
@@ -448,6 +453,7 @@ async fn us5_sender_does_not_receive_own_broadcast() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "alice".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -541,6 +547,7 @@ async fn us1_read_message_marked_not_deleted() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -599,6 +606,7 @@ async fn us1_read_status_visible_in_history() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -647,6 +655,7 @@ async fn us2_get_history_all_messages_for_agent() {
         s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
+        timeout_seconds: None,
         }))
         .await,
     );
@@ -725,4 +734,283 @@ async fn us2_get_history_empty_for_unknown_agent() {
     );
     let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
     assert!(entries.is_empty(), "unknown agent should get empty history");
+}
+
+// ─── 006: Wait Timeout — US1 ─────────────────────────────────────────────────
+
+/// No messages + timeout_seconds = 1 → returns [] within ~2 s
+#[tokio::test]
+async fn us1_timeout_returns_empty_list() {
+    let s = server(test_pool().await);
+
+    let start = std::time::Instant::now();
+    let json = ok_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "nobody".into(),
+            thread_id: None,
+            timeout_seconds: Some(1),
+        }))
+        .await,
+    );
+    let elapsed = start.elapsed();
+
+    let msgs: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert!(msgs.is_empty(), "should return empty list on timeout");
+    assert!(elapsed.as_secs() < 3, "should return within ~2 s, took {:?}", elapsed);
+}
+
+/// Message arriving before timeout is returned immediately.
+#[tokio::test]
+async fn us1_message_arrives_before_timeout() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    // Insert a message before calling wait_for_message
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "quick hello".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+            timeout_seconds: Some(5),
+        }))
+        .await,
+    );
+    let msgs: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["content"], "quick hello");
+}
+
+/// timeout_seconds = 0 → returns validation error.
+#[tokio::test]
+async fn us1_timeout_zero_rejected() {
+    let s = server(test_pool().await);
+
+    let msg = err_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+            timeout_seconds: Some(0),
+        }))
+        .await,
+    );
+    assert!(msg.contains("timeout_seconds"), "error should mention timeout_seconds: {msg}");
+}
+
+/// timeout_seconds = 301 → returns validation error.
+#[tokio::test]
+async fn us1_timeout_over_limit_rejected() {
+    let s = server(test_pool().await);
+
+    let msg = err_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+            timeout_seconds: Some(301),
+        }))
+        .await,
+    );
+    assert!(msg.contains("timeout_seconds"), "error should mention timeout_seconds: {msg}");
+}
+
+/// timeout_seconds omitted (None) → defaults to 30 s behaviour; existing message is returned.
+#[tokio::test]
+async fn us1_timeout_none_defaults_to_30() {
+    let s = server(test_pool().await);
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "carol".into(),
+            content: "default timeout test".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "carol".into(),
+            thread_id: None,
+            timeout_seconds: None,
+        }))
+        .await,
+    );
+    let msgs: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(msgs.len(), 1, "should return the message with default timeout");
+}
+
+// ─── 006: Mailbox Stats — US2 ────────────────────────────────────────────────
+
+/// Empty DB → mailboxes is empty, tasks is empty, note is advisory string.
+#[tokio::test]
+async fn us2_get_stats_empty_db() {
+    let s = server(test_pool().await);
+
+    let json = ok_text(s.get_stats().await);
+    let stats: GetStatsResponse = serde_json::from_str(&json).unwrap();
+    assert!(stats.mailboxes.is_empty(), "mailboxes should be empty");
+    assert!(stats.tasks.is_empty(), "tasks should be empty");
+    assert!(
+        stats.note.contains("non-zero mailbox depth"),
+        "note should contain advisory text"
+    );
+}
+
+/// 2 unread for alice, 1 unread for bob → correct counts.
+#[tokio::test]
+async fn us2_get_stats_mailbox_counts() {
+    let s = server(test_pool().await);
+
+    for _ in 0..2 {
+        ok_text(
+            s.send_message(Parameters(SendMessageParams {
+                sender: "sender".into(),
+                receiver: "alice".into(),
+                content: "msg".into(),
+                thread_id: None,
+            }))
+            .await,
+        );
+    }
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "sender".into(),
+            receiver: "bob".into(),
+            content: "msg".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(s.get_stats().await);
+    let stats: GetStatsResponse = serde_json::from_str(&json).unwrap();
+    assert_eq!(stats.mailboxes.get("alice"), Some(&2), "alice should have 2 unread");
+    assert_eq!(stats.mailboxes.get("bob"), Some(&1), "bob should have 1 unread");
+}
+
+/// 1 pending + 1 completed task → tasks contains both statuses.
+#[tokio::test]
+async fn us2_get_stats_task_counts() {
+    use mcp_agent_hub::{CompleteTaskParams, TakeTaskParams};
+
+    let s = server(test_pool().await);
+
+    // Create two tasks
+    let json1 = ok_text(
+        s.create_task(Parameters(mcp_agent_hub::CreateTaskParams {
+            description: "task one".into(),
+            metadata: None,
+        }))
+        .await,
+    );
+    let v1: serde_json::Value = serde_json::from_str(&json1).unwrap();
+    let task_id = v1["task_id"].as_str().unwrap().to_string();
+
+    ok_text(
+        s.create_task(Parameters(mcp_agent_hub::CreateTaskParams {
+            description: "task two".into(),
+            metadata: None,
+        }))
+        .await,
+    );
+
+    // Claim and complete the first task
+    ok_text(
+        s.claim_task(Parameters(TakeTaskParams { agent: "agent1".into() }))
+            .await,
+    );
+    ok_text(
+        s.complete_task(Parameters(CompleteTaskParams {
+            agent: "agent1".into(),
+            task_id,
+            result: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(s.get_stats().await);
+    let stats: GetStatsResponse = serde_json::from_str(&json).unwrap();
+    assert_eq!(stats.tasks.get("pending"), Some(&1), "should have 1 pending task");
+    assert_eq!(stats.tasks.get("completed"), Some(&1), "should have 1 completed task");
+}
+
+/// A read message (after wait_for_message) is NOT counted in mailboxes.
+#[tokio::test]
+async fn us2_get_stats_read_message_not_counted() {
+    let s = server(test_pool().await);
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "hello".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    // Consume the message
+    ok_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+            timeout_seconds: Some(1),
+        }))
+        .await,
+    );
+
+    let json = ok_text(s.get_stats().await);
+    let stats: GetStatsResponse = serde_json::from_str(&json).unwrap();
+    assert!(
+        !stats.mailboxes.contains_key("bob"),
+        "bob should not appear after reading all messages"
+    );
+}
+
+/// Recipient with 0 unread is omitted from mailboxes.
+#[tokio::test]
+async fn us2_get_stats_zero_unread_omitted() {
+    let s = server(test_pool().await);
+
+    // alice has unread, carol has read (consumed)
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "sender".into(),
+            receiver: "alice".into(),
+            content: "unread".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "sender".into(),
+            receiver: "carol".into(),
+            content: "will be read".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+    ok_text(
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
+            receiver: "carol".into(),
+            thread_id: None,
+            timeout_seconds: Some(1),
+        }))
+        .await,
+    );
+
+    let json = ok_text(s.get_stats().await);
+    let stats: GetStatsResponse = serde_json::from_str(&json).unwrap();
+    assert!(stats.mailboxes.contains_key("alice"), "alice should appear with unread");
+    assert!(!stats.mailboxes.contains_key("carol"), "carol should be omitted (0 unread)");
 }
