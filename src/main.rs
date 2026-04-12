@@ -121,7 +121,7 @@ impl MailboxServer {
 impl ServerHandler for MailboxServer {}
 
 #[tokio::main]
-async fn main() {
+async fn main() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
     tracing_subscriber::fmt::init();
 
@@ -138,15 +138,9 @@ async fn main() {
         })
         .create_if_missing(true);
 
-    let pool = SqlitePool::connect_with(connect_opts).await.unwrap_or_else(|e| {
-        eprintln!("Failed to connect to database: {e}");
-        std::process::exit(1);
-    });
+    let pool = SqlitePool::connect_with(connect_opts).await?;
 
-    if let Err(e) = sqlx::migrate!().run(&pool).await {
-        eprintln!("Failed to run database migrations: {e}");
-        std::process::exit(1);
-    }
+    sqlx::migrate!().run(&pool).await?;
 
     let service = StreamableHttpService::new(
         move || Ok(MailboxServer::new(pool.clone())),
@@ -157,15 +151,8 @@ async fn main() {
     let router = axum::Router::new().nest_service("/mcp", service);
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
     tracing::info!("MCP at 0.0.0.0:{port}");
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
-        .await
-        .unwrap_or_else(|e| {
-            eprintln!("Failed to bind to port {port}: {e}");
-            std::process::exit(1);
-        });
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
 
-    if let Err(e) = axum::serve(listener, router).await {
-        eprintln!("Server error: {e}");
-        std::process::exit(1);
-    }
+    let _ = axum::serve(listener, router).await?;
+    Ok(())
 }
