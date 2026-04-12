@@ -33,7 +33,8 @@ cargo test && cargo clippy
 
 Rust 1.87+ (edition 2024): Follow standard conventions
 
-Update the version in Cargo.toml (patch) as the last task when implementing
+Update the version in Cargo.toml (patch) as the last task when implementing. Also update
+README.md with new information.
 
 ## Recent Changes
 - 006-wait-timeout-stats: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1
