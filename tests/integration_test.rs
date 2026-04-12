@@ -1,6 +1,6 @@
 use mcp_mailbox::{
-    BroadcastParams, MailboxServer, ReceiveMessagesParams, RegisterAgentParams, SendAndWaitParams,
-    SendMessageParams,
+    BroadcastParams, GetHistoryParams, MailboxServer, ReceiveMessagesParams, RegisterAgentParams,
+    SendAndWaitParams, SendMessageParams,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use sqlx::SqlitePool;
@@ -511,4 +511,212 @@ async fn us5_empty_content_rejected() {
         .await,
     );
     assert!(msg.contains("content"), "error should mention content: {msg}");
+}
+
+// ─── 004: Mark Messages as Read — US1 ────────────────────────────────────────
+
+/// US1 AC1: after receive_messages, the message row still exists with read = 1.
+#[tokio::test]
+async fn us1_read_message_marked_not_deleted() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "hello".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.receive_messages(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+    let msgs: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(msgs.len(), 1, "receive_messages should return the message");
+
+    // Verify the row still exists in the DB with read = 1
+    let row = sqlx::query!("SELECT read FROM messages WHERE receiver = 'bob'")
+        .fetch_one(&pool)
+        .await
+        .expect("row should still exist after receive");
+    assert_eq!(row.read, 1, "message should be marked read = 1");
+}
+
+/// US1 AC3: a message that has not been received has read = 0.
+#[tokio::test]
+async fn us1_unread_message_status() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "not yet read".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    // Do NOT call receive_messages — row must still have read = 0
+    let row = sqlx::query!("SELECT read FROM messages WHERE receiver = 'bob'")
+        .fetch_one(&pool)
+        .await
+        .expect("row must exist");
+    assert_eq!(row.read, 0, "unread message should have read = 0");
+}
+
+/// US1 AC2: after receive_messages, get_history shows the message with read = true.
+#[tokio::test]
+async fn us1_read_status_visible_in_history() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "hello".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    ok_text(
+        s.receive_messages(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.get_history(Parameters(GetHistoryParams {
+            agent: "bob".into(),
+        }))
+        .await,
+    );
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["read"], true, "history entry should show read = true");
+}
+
+// ─── 004: Mark Messages as Read — US2 ────────────────────────────────────────
+
+/// US2 AC1: get_history returns all messages (read and unread) in sent_at ASC order.
+#[tokio::test]
+async fn us2_get_history_all_messages_for_agent() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    // Send two messages; receive one so it becomes read
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "first".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "second".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    // Receive all — both become read
+    ok_text(
+        s.receive_messages(Parameters(ReceiveMessagesParams {
+            receiver: "bob".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    // Send a third that bob never reads
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "third (unread)".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.get_history(Parameters(GetHistoryParams {
+            agent: "bob".into(),
+        }))
+        .await,
+    );
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(entries.len(), 3, "all 3 messages should appear in history");
+    assert_eq!(entries[0]["read"], true);
+    assert_eq!(entries[1]["read"], true);
+    assert_eq!(entries[2]["read"], false);
+}
+
+/// US2 AC2: get_history only returns messages for the requested agent.
+#[tokio::test]
+async fn us2_get_history_scoped_to_agent() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "bob".into(),
+            content: "for bob".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+    ok_text(
+        s.send_message(Parameters(SendMessageParams {
+            sender: "alice".into(),
+            receiver: "carol".into(),
+            content: "for carol".into(),
+            thread_id: None,
+        }))
+        .await,
+    );
+
+    let json = ok_text(
+        s.get_history(Parameters(GetHistoryParams {
+            agent: "bob".into(),
+        }))
+        .await,
+    );
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(entries.len(), 1, "only bob's messages should appear");
+    assert_eq!(entries[0]["content"], "for bob");
+}
+
+/// US2 AC3: get_history returns an empty list for an agent with no messages.
+#[tokio::test]
+async fn us2_get_history_empty_for_unknown_agent() {
+    let pool = test_pool().await;
+    let s = server(pool.clone());
+
+    let json = ok_text(
+        s.get_history(Parameters(GetHistoryParams {
+            agent: "nobody".into(),
+        }))
+        .await,
+    );
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert!(entries.is_empty(), "unknown agent should get empty history");
 }

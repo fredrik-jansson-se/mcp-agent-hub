@@ -83,6 +83,8 @@ pub struct HistoryEntry {
     pub content: String,
     pub sent_at: String,
     pub thread_id: Option<String>,
+    /// true if this message has been consumed by the receiver via `receive_messages`.
+    pub read: bool,
 }
 
 /// A task row as stored in and returned from the `tasks` table.
@@ -244,7 +246,7 @@ impl MailboxServer {
                     Message,
                     "SELECT id, sender, content, sent_at, thread_id \
                      FROM messages \
-                     WHERE receiver = ? AND thread_id = ? \
+                     WHERE receiver = ? AND thread_id = ? AND read = 0 \
                      ORDER BY sent_at ASC",
                     params.receiver,
                     tid,
@@ -255,7 +257,7 @@ impl MailboxServer {
                     && !m.is_empty()
                 {
                     let _ = sqlx::query!(
-                        "DELETE FROM messages WHERE receiver = ? AND thread_id = ?",
+                        "UPDATE messages SET read = 1 WHERE receiver = ? AND thread_id = ?",
                         params.receiver,
                         tid,
                     )
@@ -269,7 +271,7 @@ impl MailboxServer {
                     Message,
                     "SELECT id, sender, content, sent_at, thread_id \
                      FROM messages \
-                     WHERE receiver = ? \
+                     WHERE receiver = ? AND read = 0 \
                      ORDER BY sent_at ASC",
                     params.receiver,
                 )
@@ -279,7 +281,7 @@ impl MailboxServer {
                     && !m.is_empty()
                 {
                     let _ = sqlx::query!(
-                        "DELETE FROM messages WHERE receiver = ?",
+                        "UPDATE messages SET read = 1 WHERE receiver = ?",
                         params.receiver,
                     )
                     .execute(&self.pool)
@@ -355,7 +357,7 @@ impl MailboxServer {
                     match row {
                         Ok(Some(msg)) => {
                             let _ = sqlx::query!(
-                                "DELETE FROM messages WHERE id = ?",
+                                "UPDATE messages SET read = 1 WHERE id = ?",
                                 msg.id,
                             )
                             .execute(&pool)
@@ -465,7 +467,7 @@ impl MailboxServer {
             return CallToolResult::error(vec![Content::text("agent must be non-empty")]);
         }
         let rows = sqlx::query!(
-            "SELECT id, sender, receiver, content, sent_at, thread_id \
+            "SELECT id, sender, receiver, content, sent_at, thread_id, read \
              FROM messages \
              WHERE sender = ? OR receiver = ? \
              ORDER BY sent_at ASC",
@@ -493,6 +495,7 @@ impl MailboxServer {
                             content: row.content,
                             sent_at: row.sent_at,
                             thread_id: row.thread_id,
+                            read: row.read != 0,
                         }
                     })
                     .collect();

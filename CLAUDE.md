@@ -9,6 +9,8 @@ Auto-generated from all feature plans. Last updated: 2026-04-12
 - SQLite via `DATABASE_URL` env var; migrations in `migrations/` (002-thread-send-wait)
 - Rust 1.87+ (edition 2024) + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber (003-agent-history-kv-tasks)
 - SQLite via `DATABASE_URL`; new tables added via `migrations/0004_create_kv_store.sql` and `migrations/0005_create_tasks.sql` (003-agent-history-kv-tasks)
+- Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber (004-mark-read-history)
+- SQLite via `DATABASE_URL` env var; new migration `migrations/0006_add_read_column.sql` (004-mark-read-history)
 
 - Rust 1.87+ (edition 2024) + `rmcp` 1.4.0 (MCP SDK), `sqlx` 0.8.6 (PostgreSQL), `tokio` 1.51 (async runtime), `anyhow` (error handling), `serde`/`serde_json` (serialization), `chrono` (timestamps) (001-mcp-mailbox-server)
 
@@ -28,9 +30,9 @@ cargo test && cargo clippy
 Rust 1.87+ (edition 2024): Follow standard conventions
 
 ## Recent Changes
+- 004-mark-read-history: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber
 - 003-agent-history-kv-tasks: Added Rust 1.87+ (edition 2024) + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber
 - 002-thread-send-wait: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51 (features = ["full"]), axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber
-- 002-thread-send-wait: Added [if applicable, e.g., PostgreSQL, CoreData, files or N/A]
 
 
 <!-- MANUAL ADDITIONS START -->
