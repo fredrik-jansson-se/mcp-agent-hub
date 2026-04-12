@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name, capabilities, registered_at FROM agents ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "capabilities",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "registered_at",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bbcb07b0a1b4c1de15a32ec77b5b8b011f79b55d6036a0fffadafc81f4bca0ff"
+}

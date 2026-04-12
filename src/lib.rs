@@ -1,0 +1,457 @@
+use rmcp::{
+    ServerHandler,
+    handler::server::router::tool::ToolRouter,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, Content},
+    tool, tool_handler, tool_router,
+    transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+    },
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+
+/// A message row as stored in and returned from the `messages` table.
+#[derive(Debug, Serialize)]
+pub struct Message {
+    pub id: String,
+    pub sender: String,
+    pub content: String,
+    pub sent_at: String,
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendMessageParams {
+    /// The name or identifier of the message sender.
+    pub sender: String,
+    /// The name or identifier of the intended recipient.
+    pub receiver: String,
+    /// The message body.
+    pub content: String,
+    /// Optional thread grouping identifier (must be non-empty if provided).
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReceiveMessagesParams {
+    /// The name or identifier of the recipient to fetch messages for.
+    pub receiver: String,
+    /// Optional filter: return only messages with this thread_id.
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendAndWaitParams {
+    /// The name or identifier of the message sender (reply destination).
+    pub sender: String,
+    /// The name or identifier of the intended recipient.
+    pub receiver: String,
+    /// The message body.
+    pub content: String,
+    /// Thread identifier for correlating the reply (required, non-empty).
+    pub thread_id: String,
+    /// How long to wait for a reply in seconds (1–300).
+    pub timeout_seconds: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RegisterAgentParams {
+    /// Agent identifier (case-sensitive, non-empty).
+    pub name: String,
+    /// List of capability strings (may be empty).
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BroadcastParams {
+    /// Sender identifier; this agent will not receive the broadcast.
+    pub sender: String,
+    /// The message body.
+    pub content: String,
+}
+
+/// DB row type for the `agents` table.
+#[derive(Debug)]
+struct AgentRow {
+    name: String,
+    capabilities: String,
+    registered_at: String,
+}
+
+/// Response shape returned by `list_agents`.
+#[derive(Debug, Serialize)]
+struct AgentResponse {
+    name: String,
+    capabilities: Vec<String>,
+    registered_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MailboxServer {
+    pool: SqlitePool,
+    tool_router: ToolRouter<Self>,
+}
+
+#[tool_router]
+impl MailboxServer {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Send a message from a sender to a named receiver's mailbox.
+    #[tool(description = "Send a message to a named receiver's mailbox.")]
+    pub async fn send_message(
+        &self,
+        Parameters(params): Parameters<SendMessageParams>,
+    ) -> CallToolResult {
+        if params.sender.is_empty() || params.receiver.is_empty() || params.content.is_empty() {
+            return CallToolResult::error(vec![Content::text(
+                "sender, receiver, and content must be non-empty",
+            )]);
+        }
+        if let Some(ref tid) = params.thread_id
+            && tid.is_empty()
+        {
+            return CallToolResult::error(vec![Content::text(
+                "thread_id must be non-empty when provided",
+            )]);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        match sqlx::query!(
+            "INSERT INTO messages (id, sender, receiver, content, thread_id) VALUES (?, ?, ?, ?, ?)",
+            id,
+            params.sender,
+            params.receiver,
+            params.content,
+            params.thread_id,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(_) => CallToolResult::success(vec![Content::text("Message sent")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Retrieve and consume all messages addressed to a named receiver, oldest first.
+    ///
+    /// If `thread_id` is provided, only messages with that thread are returned and consumed.
+    /// Messages are deleted from the mailbox on retrieval (consume-on-read).
+    #[tool(description = "Retrieve and consume messages for a named receiver, oldest-first. Optionally filter by thread_id.")]
+    pub async fn receive_messages(
+        &self,
+        Parameters(params): Parameters<ReceiveMessagesParams>,
+    ) -> CallToolResult {
+        if params.receiver.is_empty() {
+            return CallToolResult::error(vec![Content::text("receiver must be non-empty")]);
+        }
+
+        let result = match params.thread_id {
+            Some(ref tid) => {
+                let msgs = sqlx::query_as!(
+                    Message,
+                    "SELECT id, sender, content, sent_at, thread_id \
+                     FROM messages \
+                     WHERE receiver = ? AND thread_id = ? \
+                     ORDER BY sent_at ASC",
+                    params.receiver,
+                    tid,
+                )
+                .fetch_all(&self.pool)
+                .await;
+                if let Ok(ref m) = msgs
+                    && !m.is_empty()
+                {
+                    let _ = sqlx::query!(
+                        "DELETE FROM messages WHERE receiver = ? AND thread_id = ?",
+                        params.receiver,
+                        tid,
+                    )
+                    .execute(&self.pool)
+                    .await;
+                }
+                msgs
+            }
+            None => {
+                let msgs = sqlx::query_as!(
+                    Message,
+                    "SELECT id, sender, content, sent_at, thread_id \
+                     FROM messages \
+                     WHERE receiver = ? \
+                     ORDER BY sent_at ASC",
+                    params.receiver,
+                )
+                .fetch_all(&self.pool)
+                .await;
+                if let Ok(ref m) = msgs
+                    && !m.is_empty()
+                {
+                    let _ = sqlx::query!(
+                        "DELETE FROM messages WHERE receiver = ?",
+                        params.receiver,
+                    )
+                    .execute(&self.pool)
+                    .await;
+                }
+                msgs
+            }
+        };
+
+        match result {
+            Ok(messages) => match serde_json::to_string(&messages) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Send a message and block until a matching reply (same thread_id) arrives or timeout elapses.
+    ///
+    /// The reply is atomically consumed from the sender's mailbox. Returns the reply message on
+    /// success, or an error if the timeout elapses before a reply arrives.
+    #[tool(description = "Send a message and wait for a reply on the same thread_id (blocking poll).")]
+    pub async fn send_and_wait(
+        &self,
+        Parameters(params): Parameters<SendAndWaitParams>,
+    ) -> CallToolResult {
+        if params.thread_id.is_empty() {
+            return CallToolResult::error(vec![Content::text("thread_id must be non-empty")]);
+        }
+        if params.timeout_seconds == 0 || params.timeout_seconds > 300 {
+            return CallToolResult::error(vec![Content::text(
+                "timeout_seconds must be between 1 and 300",
+            )]);
+        }
+
+        let msg_id = uuid::Uuid::new_v4().to_string();
+        if let Err(e) = sqlx::query!(
+            "INSERT INTO messages (id, sender, receiver, content, thread_id) VALUES (?, ?, ?, ?, ?)",
+            msg_id,
+            params.sender,
+            params.receiver,
+            params.content,
+            params.thread_id,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            return CallToolResult::error(vec![Content::text(e.to_string())]);
+        }
+
+        let pool = self.pool.clone();
+        let thread_id = params.thread_id.clone();
+        let reply_receiver = params.sender.clone();
+
+        let poll_result = tokio::time::timeout(
+            std::time::Duration::from_secs(u64::from(params.timeout_seconds)),
+            async {
+                loop {
+                    let row = sqlx::query_as!(
+                        Message,
+                        "SELECT id, sender, content, sent_at, thread_id \
+                         FROM messages \
+                         WHERE receiver = ? AND thread_id = ? \
+                         ORDER BY sent_at ASC \
+                         LIMIT 1",
+                        reply_receiver,
+                        thread_id,
+                    )
+                    .fetch_optional(&pool)
+                    .await;
+
+                    match row {
+                        Ok(Some(msg)) => {
+                            let _ = sqlx::query!(
+                                "DELETE FROM messages WHERE id = ?",
+                                msg.id,
+                            )
+                            .execute(&pool)
+                            .await;
+                            return Ok(msg);
+                        }
+                        Ok(None) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            },
+        )
+        .await;
+
+        match poll_result {
+            Ok(Ok(msg)) => match serde_json::to_string(&msg) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            Ok(Err(e)) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            Err(_timeout) => CallToolResult::error(vec![Content::text(format!(
+                "Timeout waiting for reply on thread {}",
+                params.thread_id
+            ))]),
+        }
+    }
+
+    /// Register an agent by name with a list of capabilities (upsert).
+    #[tool(description = "Register an agent by name with its capabilities. Re-registering updates capabilities.")]
+    pub async fn register_agent(
+        &self,
+        Parameters(params): Parameters<RegisterAgentParams>,
+    ) -> CallToolResult {
+        if params.name.is_empty() {
+            return CallToolResult::error(vec![Content::text("name must be non-empty")]);
+        }
+        let capabilities_json = match serde_json::to_string(&params.capabilities) {
+            Ok(j) => j,
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+        let cap_count = params.capabilities.len();
+        match sqlx::query!(
+            "INSERT INTO agents (name, capabilities, registered_at) \
+             VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) \
+             ON CONFLICT(name) DO UPDATE SET \
+               capabilities = excluded.capabilities, \
+               registered_at = excluded.registered_at",
+            params.name,
+            capabilities_json,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(_) => CallToolResult::success(vec![Content::text(format!(
+                "Agent '{}' registered with {} capabilities",
+                params.name, cap_count
+            ))]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Return all registered agents and their capabilities, ordered by name.
+    #[tool(description = "Return all registered agents and their capabilities.")]
+    pub async fn list_agents(&self) -> CallToolResult {
+        let rows = sqlx::query_as!(
+            AgentRow,
+            "SELECT name, capabilities, registered_at FROM agents ORDER BY name",
+        )
+        .fetch_all(&self.pool)
+        .await;
+
+        match rows {
+            Ok(agent_rows) => {
+                let agents: Vec<AgentResponse> = agent_rows
+                    .into_iter()
+                    .map(|row| {
+                        let capabilities: Vec<String> =
+                            serde_json::from_str(&row.capabilities).unwrap_or_default();
+                        AgentResponse {
+                            name: row.name,
+                            capabilities,
+                            registered_at: row.registered_at,
+                        }
+                    })
+                    .collect();
+                match serde_json::to_string(&agents) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                }
+            }
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Broadcast a message to all registered agents except the sender.
+    #[tool(description = "Deliver a message to every registered agent's mailbox, excluding the sender.")]
+    pub async fn broadcast(
+        &self,
+        Parameters(params): Parameters<BroadcastParams>,
+    ) -> CallToolResult {
+        if params.sender.is_empty() {
+            return CallToolResult::error(vec![Content::text("sender must be non-empty")]);
+        }
+        if params.content.is_empty() {
+            return CallToolResult::error(vec![Content::text("content must be non-empty")]);
+        }
+
+        let recipients = sqlx::query!(
+            "SELECT name FROM agents WHERE name != ?",
+            params.sender,
+        )
+        .fetch_all(&self.pool)
+        .await;
+
+        match recipients {
+            Ok(rows) => {
+                let count = rows.len();
+                for row in rows {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    if let Err(e) = sqlx::query!(
+                        "INSERT INTO messages (id, sender, receiver, content) VALUES (?, ?, ?, ?)",
+                        id,
+                        params.sender,
+                        row.name,
+                        params.content,
+                    )
+                    .execute(&self.pool)
+                    .await
+                    {
+                        return CallToolResult::error(vec![Content::text(e.to_string())]);
+                    }
+                }
+                CallToolResult::success(vec![Content::text(format!(
+                    "Message broadcast to {} agents",
+                    count
+                ))])
+            }
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+}
+
+#[tool_handler(
+    router = self.tool_router,
+    name = "mcp-mailbox",
+    version = "0.2.0"
+)]
+impl ServerHandler for MailboxServer {}
+
+pub async fn run() -> anyhow::Result<()> {
+    let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt::init();
+
+    let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        eprintln!("DATABASE_URL environment variable is not set");
+        std::process::exit(1);
+    });
+
+    let connect_opts = database_url
+        .parse::<sqlx::sqlite::SqliteConnectOptions>()
+        .unwrap_or_else(|e| {
+            eprintln!("Invalid DATABASE_URL: {e}");
+            std::process::exit(1);
+        })
+        .create_if_missing(true);
+
+    let pool = SqlitePool::connect_with(connect_opts).await?;
+
+    sqlx::migrate!().run(&pool).await?;
+
+    let service = StreamableHttpService::new(
+        move || Ok(MailboxServer::new(pool.clone())),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default().disable_allowed_hosts(),
+    );
+
+    let router = axum::Router::new().nest_service("/mcp", service);
+    let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
+    tracing::info!("MCP at 0.0.0.0:{port}");
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+
+    axum::serve(listener, router).await?;
+    Ok(())
+}

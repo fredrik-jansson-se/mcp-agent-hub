@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, sender, content, sent_at FROM messages WHERE receiver = ? ORDER BY sent_at ASC",
+  "query": "SELECT id, sender, content, sent_at, thread_id FROM messages WHERE receiver = ? AND thread_id = ? ORDER BY sent_at ASC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -22,17 +22,23 @@
         "name": "sent_at",
         "ordinal": 3,
         "type_info": "Text"
+      },
+      {
+        "name": "thread_id",
+        "ordinal": 4,
+        "type_info": "Text"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "45c3236ec94a5ab6a3b4a5af57f02c0d52fb1a4139c0b691d5a6a3377670e819"
+  "hash": "1f396eba9193ede4e3b602fcfd87be822be15da2a44c064334ad7718ed9f37cf"
 }

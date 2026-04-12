@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM messages WHERE receiver = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9382cd2c44145a44c17e7e57a14e31d73fe825c0c53eff4f3bc48f094465c6d9"
+}
