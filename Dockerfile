@@ -1,28 +1,41 @@
-# docker build -t myip:scratch -f Dockerfile.scratch . && docker run -ti --rm myip:scratch
+# docker build -t mcp-agent-hub -f Dockerfile . && docker run -ti --rm mcp-agent-hub
 ####################################################################################################
-## Build
+## Chef — install cargo-chef once, reused across stages
 ####################################################################################################
-FROM rust:alpine AS builder
+FROM rust:alpine AS chef
 
-RUN apk update && \
-    apk upgrade --no-cache && \
-    apk add --no-cache lld musl musl-dev clang git make ca-certificates
+RUN apk add --no-cache lld musl musl-dev clang git make ca-certificates && \
+    cargo install cargo-chef --locked
 
 WORKDIR /app
-COPY . ./
-RUN --mount=type=cache,target=/app/target/ \
-    --mount=type=cache,target=/usr/local/cargo/git/db \
-    --mount=type=cache,target=/usr/local/cargo/registry/ \
-    cargo build --release && cp target/release/mcp-agent-hub .
-# Copy the app from the case, otherwise it's not available below
 
 ####################################################################################################
-## This stage is used to get the correct files into the final image
+## Planner — compute the dependency recipe from the full source tree
+####################################################################################################
+FROM chef AS planner
+
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+####################################################################################################
+## Builder — cook deps (cached layer), then build the app
+####################################################################################################
+FROM chef AS builder
+
+# Cook dependencies — this layer is only invalidated when Cargo.toml / Cargo.lock change
+COPY --from=planner /app/recipe.json recipe.json
+RUN cargo chef cook --release --recipe-path recipe.json
+
+# Build the application — only this layer busts on source changes
+COPY . .
+ENV SQLX_OFFLINE=true
+RUN cargo build --release && cp target/release/mcp-agent-hub .
+
+####################################################################################################
+## Files — collect runtime files and create unprivileged user
 ####################################################################################################
 FROM alpine:latest AS files
 
-# mailcap is used for content type (MIME type) detection
-# tzdata is used for timezones info
 RUN apk update && \
     apk upgrade --no-cache && \
     apk add --no-cache ca-certificates mailcap tzdata
@@ -40,13 +53,11 @@ RUN adduser \
     --uid "${UID}" \
     "${USER}"
 
-
 ####################################################################################################
 ## Final image
 ####################################################################################################
 FROM scratch
 
-# /etc/mime.types may be used to detect the MIME type of files
 COPY --from=files --chown=10001:1000 \
     /etc/passwd \
     /etc/group \
@@ -58,7 +69,6 @@ COPY --from=files --chown=10001:1000 /usr/share/zoneinfo /usr/share/zoneinfo
 
 COPY --from=builder /app/mcp-agent-hub /bin/mcp-agent-hub
 
-# Use an unprivileged user.
 USER mcp-agent-hub:mcp-agent-hub
 
 WORKDIR /data
