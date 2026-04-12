@@ -64,6 +64,8 @@ jobs:
           platforms: ${{ env.PLATFORMS }}
           tags: |
             ${{ steps.meta.outputs.registry_base }}/${{ matrix.id }}:${{ steps.meta.outputs.version }}
+          cache-from: type=registry,ref=${{ steps.meta.outputs.registry_base }}/${{ matrix.id }}:cache
+          cache-to: type=registry,ref=${{ steps.meta.outputs.registry_base }}/${{ matrix.id }}:cache,mode=max
           labels: |
             org.opencontainers.image.title=${{ matrix.id }}
             org.opencontainers.image.revision=${{ github.sha }}

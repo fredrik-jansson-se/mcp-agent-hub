@@ -1,10 +1,10 @@
-# mcp-mailbox Development Guidelines
+# mcp-agent-hub Development Guidelines
 
 Auto-generated from all feature plans. Last updated: 2026-04-12
 
 ## Active Technologies
-- Rust 1.87+ (edition 2024) + rmcp 1.4.0 (MCP SDK), sqlx 0.8.6 (sqlite), tokio 1.51 (async runtime), axum 0.8 (HTTP server), anyhow (error handling), serde/serde_json (serialization), chrono 0.4 (timestamps), uuid 1 (UUID v4) (001-mcp-mailbox-server)
-- Sqlite via `DATABASE_URL` environment variable; (001-mcp-mailbox-server)
+- Rust 1.87+ (edition 2024) + rmcp 1.4.0 (MCP SDK), sqlx 0.8.6 (sqlite), tokio 1.51 (async runtime), axum 0.8 (HTTP server), anyhow (error handling), serde/serde_json (serialization), chrono 0.4 (timestamps), uuid 1 (UUID v4) (001-mcp-agent-hub-server)
+- Sqlite via `DATABASE_URL` environment variable; (001-mcp-agent-hub-server)
 - Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51 (features = ["full"]), axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber (002-thread-send-wait)
 - SQLite via `DATABASE_URL` env var; migrations in `migrations/` (002-thread-send-wait)
 - Rust 1.87+ (edition 2024) + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tracing/tracing-subscriber (003-agent-history-kv-tasks)
@@ -16,7 +16,7 @@ Auto-generated from all feature plans. Last updated: 2026-04-12
 - Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1 (006-wait-timeout-stats)
 - SQLite via `DATABASE_URL`; no new migrations required (uses existing `messages.read` column from migration 0006, and `tasks.status` from migration 0005) (006-wait-timeout-stats)
 
-- Rust 1.87+ (edition 2024) + `rmcp` 1.4.0 (MCP SDK), `sqlx` 0.8.6 (PostgreSQL), `tokio` 1.51 (async runtime), `anyhow` (error handling), `serde`/`serde_json` (serialization), `chrono` (timestamps) (001-mcp-mailbox-server)
+- Rust 1.87+ (edition 2024) + `rmcp` 1.4.0 (MCP SDK), `sqlx` 0.8.6 (PostgreSQL), `tokio` 1.51 (async runtime), `anyhow` (error handling), `serde`/`serde_json` (serialization), `chrono` (timestamps) (001-mcp-agent-hub-server)
 
 ## Project Structure
 
