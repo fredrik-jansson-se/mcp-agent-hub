@@ -20,15 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - id: app
-            context: ./app
-            file: ./app/Dockerfile
-          - id: agent
-            context: ./agent
-            file: ./agent/Dockerfile
-          - id: local-llm
-            context: ./local-llm
-            file: ./local-llm/Dockerfile
+          - id: mcp-agent-hub
+            context: .
+            file: ./Dockerfile
 
     steps:
       - name: Checkout
