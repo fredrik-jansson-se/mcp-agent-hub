@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ask Human — Pending Questions</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 760px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #f8f9fa;
+      color: #212529;
+    }
+    h1 { margin-bottom: 0.25rem; }
+    .subtitle { color: #6c757d; margin-bottom: 2rem; font-size: 0.9rem; }
+    h2 { font-size: 1.1rem; color: #495057; border-bottom: 1px solid #dee2e6; padding-bottom: 0.3rem; margin-top: 2rem; }
+    .card {
+      background: white;
+      border: 1px solid #dee2e6;
+      border-radius: 6px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 0.75rem;
+    }
+    .card.timed-out {
+      border-left: 4px solid #fd7e14;
+      background: #fff8f5;
+    }
+    .card.answered {
+      border-left: 4px solid #198754;
+      background: #f0fff4;
+      opacity: 0.7;
+    }
+    .question-text { font-size: 1rem; margin-bottom: 0.75rem; }
+    .meta { font-size: 0.78rem; color: #6c757d; margin-bottom: 0.5rem; }
+    textarea {
+      width: 100%;
+      min-height: 80px;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid #ced4da;
+      border-radius: 4px;
+      font-size: 0.95rem;
+      resize: vertical;
+    }
+    button {
+      margin-top: 0.5rem;
+      padding: 0.4rem 1rem;
+      background: #0d6efd;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button:disabled { background: #6c757d; cursor: not-allowed; }
+    .status-badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 3px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .badge-pending  { background: #cfe2ff; color: #084298; }
+    .badge-answered { background: #d1e7dd; color: #0a3622; }
+    .badge-timed-out { background: #ffe5d0; color: #7c3300; }
+    .empty-state { color: #6c757d; font-style: italic; font-size: 0.9rem; padding: 0.5rem 0; }
+    .error-msg { color: #dc3545; font-size: 0.85rem; margin-top: 0.25rem; }
+    #conn-status { position: fixed; top: 0.5rem; right: 1rem; font-size: 0.75rem; }
+    .conn-ok  { color: #198754; }
+    .conn-err { color: #dc3545; }
+  </style>
+</head>
+<body>
+  <h1>Ask Human</h1>
+  <p class="subtitle">Questions submitted by agents waiting for your response.</p>
+  <span id="conn-status"></span>
+
+  <h2>Pending</h2>
+  <div id="section-pending"><p class="empty-state">No pending questions.</p></div>
+
+  <h2>Timed Out</h2>
+  <div id="section-timed-out"><p class="empty-state">No timed-out questions.</p></div>
+
+  <h2>Answered</h2>
+  <div id="section-answered"><p class="empty-state">No answered questions.</p></div>
+
+  <script>
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    function statusBadge(status) {
+      const cls = { pending: 'badge-pending', answered: 'badge-answered', 'timed-out': 'badge-timed-out' }[status] || '';
+      return `<span class="status-badge ${cls}">${status}</span>`;
+    }
+
+    function section(status) {
+      const map = { pending: 'pending', answered: 'answered', 'timed-out': 'timed-out' };
+      return document.getElementById('section-' + (map[status] || 'pending'));
+    }
+
+    function removeEmptyState(sec) {
+      const empty = sec.querySelector('.empty-state');
+      if (empty) empty.remove();
+    }
+
+    function maybeAddEmptyState(sec) {
+      if (!sec.querySelector('.card')) {
+        const p = document.createElement('p');
+        p.className = 'empty-state';
+        p.textContent = 'No ' + sec.id.replace('section-', '') + ' questions.';
+        sec.appendChild(p);
+      }
+    }
+
+    // ── Card builder ───────────────────────────────────────────────────────
+
+    function buildCard(q) {
+      const div = document.createElement('div');
+      div.className = 'card' + (q.status === 'timed-out' ? ' timed-out' : q.status === 'answered' ? ' answered' : '');
+      div.dataset.id = q.id;
+
+      const showInput = (q.status === 'pending' || q.status === 'timed-out');
+
+      div.innerHTML = `
+        <div class="meta">${statusBadge(q.status)} &nbsp; ${new Date(q.submitted_at).toLocaleString()}</div>
+        <div class="question-text">${escHtml(q.question_text)}</div>
+        ${showInput ? `
+          <textarea placeholder="Type your answer…"></textarea>
+          <div class="error-msg" hidden></div>
+          <button>Submit</button>
+        ` : ''}
+      `;
+
+      if (showInput) {
+        const btn = div.querySelector('button');
+        const ta  = div.querySelector('textarea');
+        const err = div.querySelector('.error-msg');
+
+        btn.addEventListener('click', () => submitAnswer(q.id, ta, btn, err));
+        ta.addEventListener('input', () => {
+          btn.disabled = ta.value.trim() === '';
+          err.hidden = true;
+        });
+        btn.disabled = true;
+      }
+      return div;
+    }
+
+    function escHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // ── Submit answer ──────────────────────────────────────────────────────
+
+    async function submitAnswer(id, ta, btn, err) {
+      const answer = ta.value.trim();
+      if (!answer) { err.textContent = 'Answer must not be empty.'; err.hidden = false; return; }
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/questions/${id}/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answer }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          err.textContent = body.error || `HTTP ${res.status}`;
+          err.hidden = false;
+          btn.disabled = false;
+        }
+        // On success, SSE will update the card.
+      } catch (e) {
+        err.textContent = 'Network error: ' + e.message;
+        err.hidden = false;
+        btn.disabled = false;
+      }
+    }
+
+    // ── Move card between sections ─────────────────────────────────────────
+
+    function moveCard(id, newStatus) {
+      const existing = document.querySelector(`.card[data-id="${id}"]`);
+      const oldSec = existing ? existing.closest('[id^=section-]') : null;
+      if (existing) existing.remove();
+      if (oldSec) maybeAddEmptyState(oldSec);
+
+      // Re-fetch card data and re-render (we only have id from SSE).
+      fetch('/api/questions')
+        .then(r => r.json())
+        .then(questions => {
+          const q = questions.find(x => x.id === id);
+          if (!q) return;
+          const sec = section(q.status);
+          removeEmptyState(sec);
+          sec.appendChild(buildCard(q));
+        });
+    }
+
+    // ── Initial load ───────────────────────────────────────────────────────
+
+    async function loadQuestions() {
+      const res = await fetch('/api/questions');
+      const questions = await res.json();
+      for (const q of questions) {
+        const sec = section(q.status);
+        removeEmptyState(sec);
+        sec.appendChild(buildCard(q));
+      }
+    }
+
+    // ── SSE ────────────────────────────────────────────────────────────────
+
+    function connectSSE() {
+      const connEl = document.getElementById('conn-status');
+      const es = new EventSource('/api/questions/events');
+
+      es.onopen = () => {
+        connEl.textContent = '● live';
+        connEl.className = 'conn-ok';
+      };
+
+      es.onerror = () => {
+        connEl.textContent = '○ reconnecting…';
+        connEl.className = 'conn-err';
+      };
+
+      es.onmessage = (e) => {
+        let payload;
+        try { payload = JSON.parse(e.data); } catch { return; }
+
+        if (payload.event === 'question_added') {
+          const q = { id: payload.id, question_text: payload.question_text, submitted_at: payload.submitted_at, status: 'pending' };
+          const sec = section('pending');
+          removeEmptyState(sec);
+          sec.appendChild(buildCard(q));
+        } else if (payload.event === 'question_answered') {
+          moveCard(payload.id, 'answered');
+        } else if (payload.event === 'question_timed_out') {
+          moveCard(payload.id, 'timed-out');
+        }
+      };
+    }
+
+    // ── Boot ───────────────────────────────────────────────────────────────
+    loadQuestions();
+    connectSSE();
+  </script>
+</body>
+</html>

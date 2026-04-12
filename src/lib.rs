@@ -1,3 +1,9 @@
+pub mod ask_human;
+mod protocol_guide;
+
+use std::sync::Arc;
+
+use ask_human::AskHumanState;
 use rmcp::{
     ServerHandler,
     handler::server::router::tool::ToolRouter,
@@ -161,6 +167,12 @@ pub struct RequeueTaskParams {
     pub task_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AskHumanParams {
+    /// The question text to present to the human operator. Must be non-empty.
+    pub question: String,
+}
+
 /// DB row type for the `agents` table.
 #[derive(Debug)]
 struct AgentRow {
@@ -180,14 +192,16 @@ struct AgentResponse {
 #[derive(Debug, Clone)]
 pub struct MailboxServer {
     pool: SqlitePool,
+    ask_human_state: Arc<AskHumanState>,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router]
 impl MailboxServer {
-    pub fn new(pool: SqlitePool) -> Self {
+    pub fn new(pool: SqlitePool, ask_human_state: Arc<AskHumanState>) -> Self {
         Self {
             pool,
+            ask_human_state,
             tool_router: Self::tool_router(),
         }
     }
@@ -231,8 +245,10 @@ impl MailboxServer {
     ///
     /// If `thread_id` is provided, only messages with that thread are returned and consumed.
     /// Messages are deleted from the mailbox on retrieval (consume-on-read).
-    #[tool(description = "Retrieve and consume messages for a named receiver, oldest-first. Optionally filter by thread_id.")]
-    pub async fn receive_messages(
+    #[tool(
+        description = "Retrieve and consume messages for a named receiver, oldest-first. Optionally filter by thread_id."
+    )]
+    pub async fn wait_for_message(
         &self,
         Parameters(params): Parameters<ReceiveMessagesParams>,
     ) -> CallToolResult {
@@ -304,7 +320,9 @@ impl MailboxServer {
     ///
     /// The reply is atomically consumed from the sender's mailbox. Returns the reply message on
     /// success, or an error if the timeout elapses before a reply arrives.
-    #[tool(description = "Send a message and wait for a reply on the same thread_id (blocking poll).")]
+    #[tool(
+        description = "Send a message and wait for a reply on the same thread_id (blocking poll). Prefer this over separate send + wait calls to avoid race conditions when expecting a reply"
+    )]
     pub async fn send_and_wait(
         &self,
         Parameters(params): Parameters<SendAndWaitParams>,
@@ -356,12 +374,10 @@ impl MailboxServer {
 
                     match row {
                         Ok(Some(msg)) => {
-                            let _ = sqlx::query!(
-                                "UPDATE messages SET read = 1 WHERE id = ?",
-                                msg.id,
-                            )
-                            .execute(&pool)
-                            .await;
+                            let _ =
+                                sqlx::query!("UPDATE messages SET read = 1 WHERE id = ?", msg.id,)
+                                    .execute(&pool)
+                                    .await;
                             return Ok(msg);
                         }
                         Ok(None) => {
@@ -388,7 +404,9 @@ impl MailboxServer {
     }
 
     /// Register an agent by name with a list of capabilities (upsert).
-    #[tool(description = "Register an agent by name with its capabilities. Re-registering updates capabilities.")]
+    #[tool(
+        description = "Register an agent by name with its capabilities. Re-registering updates capabilities."
+    )]
     pub async fn register_agent(
         &self,
         Parameters(params): Parameters<RegisterAgentParams>,
@@ -458,7 +476,9 @@ impl MailboxServer {
     ///
     /// Each entry includes a `direction` field: `"sent"` or `"received"`. Only messages still
     /// in the mailbox are visible — consumed messages are not tracked.
-    #[tool(description = "Return all messages sent or received by the given agent, in chronological order.")]
+    #[tool(
+        description = "Return all messages sent or received by the given agent, in chronological order."
+    )]
     pub async fn get_history(
         &self,
         Parameters(params): Parameters<GetHistoryParams>,
@@ -511,7 +531,9 @@ impl MailboxServer {
     /// Retrieve a JSON value from the global key-value store.
     ///
     /// Returns the stored JSON string, or `"not found"` if the key does not exist.
-    #[tool(description = "Retrieve a JSON value from the global key-value store by key. Returns \"not found\" for missing keys.")]
+    #[tool(
+        description = "Retrieve a JSON value from the global key-value store by key. Returns \"not found\" for missing keys."
+    )]
     pub async fn get_value(
         &self,
         Parameters(params): Parameters<GetValueParams>,
@@ -530,7 +552,9 @@ impl MailboxServer {
     }
 
     /// Store a JSON value in the global key-value store (upsert).
-    #[tool(description = "Store a JSON value in the global key-value store. Overwrites any existing value for the key.")]
+    #[tool(
+        description = "Store a JSON value in the global key-value store. Overwrites any existing value for the key."
+    )]
     pub async fn set_value(
         &self,
         Parameters(params): Parameters<SetValueParams>,
@@ -561,7 +585,9 @@ impl MailboxServer {
     /// Create a new task with the given description and optional metadata.
     ///
     /// Returns a JSON object with the new `task_id`.
-    #[tool(description = "Create a new pending task with a description and optional JSON metadata. Returns the task ID.")]
+    #[tool(
+        description = "Create a new pending task with a description and optional JSON metadata. Returns the task ID."
+    )]
     pub async fn create_task(
         &self,
         Parameters(params): Parameters<CreateTaskParams>,
@@ -599,8 +625,10 @@ impl MailboxServer {
     ///
     /// Uses a `BEGIN IMMEDIATE` transaction and a single `UPDATE ... RETURNING` to prevent
     /// two agents from claiming the same task simultaneously.
-    #[tool(description = "Atomically claim the oldest pending task for the calling agent. Returns the task or \"No tasks available\".")]
-    pub async fn take_task(
+    #[tool(
+        description = "Atomically claim the oldest pending task for the calling agent. Returns the task or \"No tasks available\"."
+    )]
+    pub async fn claim_task(
         &self,
         Parameters(params): Parameters<TakeTaskParams>,
     ) -> CallToolResult {
@@ -646,7 +674,9 @@ impl MailboxServer {
     }
 
     /// Mark an in-progress task as completed (only the owning agent may do this).
-    #[tool(description = "Mark an in-progress task as completed. Only the owning agent may complete a task.")]
+    #[tool(
+        description = "Mark an in-progress task as completed. Only the owning agent may complete a task."
+    )]
     pub async fn complete_task(
         &self,
         Parameters(params): Parameters<CompleteTaskParams>,
@@ -685,7 +715,9 @@ impl MailboxServer {
     }
 
     /// Mark an in-progress task as failed (only the owning agent may do this).
-    #[tool(description = "Mark an in-progress task as failed. Only the owning agent may fail a task.")]
+    #[tool(
+        description = "Mark an in-progress task as failed. Only the owning agent may fail a task."
+    )]
     pub async fn fail_task(
         &self,
         Parameters(params): Parameters<FailTaskParams>,
@@ -719,7 +751,9 @@ impl MailboxServer {
     /// Requeue a failed task back to pending, clearing its owner and failure reason.
     ///
     /// Any agent may requeue a failed task. Completed and in-progress tasks cannot be requeued.
-    #[tool(description = "Requeue a failed task back to pending status. Any agent may requeue a failed task.")]
+    #[tool(
+        description = "Requeue a failed task back to pending status. Any agent may requeue a failed task."
+    )]
     pub async fn requeue_task(
         &self,
         Parameters(params): Parameters<RequeueTaskParams>,
@@ -740,15 +774,17 @@ impl MailboxServer {
             Ok(r) if r.rows_affected() == 1 => {
                 CallToolResult::success(vec![Content::text("Task requeued")])
             }
-            Ok(_) => CallToolResult::error(vec![Content::text(
-                "Task not found or not in failed state",
-            )]),
+            Ok(_) => {
+                CallToolResult::error(vec![Content::text("Task not found or not in failed state")])
+            }
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
 
     /// Broadcast a message to all registered agents except the sender.
-    #[tool(description = "Deliver a message to every registered agent's mailbox, excluding the sender.")]
+    #[tool(
+        description = "Deliver a message to every registered agent's mailbox, excluding the sender."
+    )]
     pub async fn broadcast(
         &self,
         Parameters(params): Parameters<BroadcastParams>,
@@ -760,12 +796,9 @@ impl MailboxServer {
             return CallToolResult::error(vec![Content::text("content must be non-empty")]);
         }
 
-        let recipients = sqlx::query!(
-            "SELECT name FROM agents WHERE name != ?",
-            params.sender,
-        )
-        .fetch_all(&self.pool)
-        .await;
+        let recipients = sqlx::query!("SELECT name FROM agents WHERE name != ?", params.sender,)
+            .fetch_all(&self.pool)
+            .await;
 
         match recipients {
             Ok(rows) => {
@@ -792,6 +825,115 @@ impl MailboxServer {
             }
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
+    }
+
+    /// Submit a text question and block synchronously until the human answers or the timeout elapses.
+    #[tool(
+        description = "Submit a question to the human operator and block until they answer via the web page, or the timeout elapses."
+    )]
+    pub async fn ask_human(
+        &self,
+        Parameters(params): Parameters<AskHumanParams>,
+    ) -> CallToolResult {
+        if params.question.is_empty() {
+            return CallToolResult::error(vec![Content::text("question must be non-empty")]);
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+
+        // Insert into SQLite.
+        if let Err(e) = sqlx::query!(
+            "INSERT INTO questions (id, question_text, submitted_at, status) \
+             VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'pending')",
+            id,
+            params.question,
+        )
+        .execute(&self.ask_human_state.pool)
+        .await
+        {
+            return CallToolResult::error(vec![Content::text(e.to_string())]);
+        }
+
+        // Fetch submitted_at for the SSE payload.
+        let submitted_at = match sqlx::query!(
+            "SELECT submitted_at FROM questions WHERE id = ?",
+            id,
+        )
+        .fetch_one(&self.ask_human_state.pool)
+        .await
+        {
+            Ok(row) => row.submitted_at,
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+
+        // Broadcast SSE.
+        let _ = self.ask_human_state.sse_tx.send(ask_human::SsePayload::QuestionAdded {
+            id: id.clone(),
+            question_text: params.question.clone(),
+            submitted_at,
+        });
+
+        // Create oneshot channel and store sender.
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        self.ask_human_state
+            .pending
+            .lock()
+            .unwrap()
+            .insert(id.clone(), tx);
+
+        let timeout_secs = self.ask_human_state.timeout.as_secs();
+        match tokio::time::timeout(self.ask_human_state.timeout, rx).await {
+            Ok(Ok(answer)) => {
+                // Update SQLite status.
+                let _ = sqlx::query!(
+                    "UPDATE questions SET status = 'answered' WHERE id = ?",
+                    id,
+                )
+                .execute(&self.ask_human_state.pool)
+                .await;
+                // Broadcast answered event.
+                let _ = self
+                    .ask_human_state
+                    .sse_tx
+                    .send(ask_human::SsePayload::QuestionAnswered { id: id.clone() });
+                CallToolResult::success(vec![Content::text(answer)])
+            }
+            Ok(Err(_)) => {
+                // Sender dropped — shouldn't happen in normal operation.
+                CallToolResult::error(vec![Content::text("internal error: sender dropped")])
+            }
+            Err(_timeout) => {
+                // Remove sender if still present.
+                self.ask_human_state.pending.lock().unwrap().remove(&id);
+                // Update SQLite status.
+                let _ = sqlx::query!(
+                    "UPDATE questions SET status = 'timed-out' WHERE id = ?",
+                    id,
+                )
+                .execute(&self.ask_human_state.pool)
+                .await;
+                // Broadcast timed-out event.
+                let _ = self
+                    .ask_human_state
+                    .sse_tx
+                    .send(ask_human::SsePayload::QuestionTimedOut { id: id.clone() });
+                CallToolResult::error(vec![Content::text(format!(
+                    "No answer received within {timeout_secs} seconds"
+                ))])
+            }
+        }
+    }
+
+    #[tool(
+        description = "Return guidance on how to collaborate effectively with other agents
+    on this message bus. Call this when you're unsure how to structure a
+    multi-agent interaction, when you're stuck, or at the start of a
+    complex task."
+    )]
+    pub async fn get_protocol_guid(&self) -> CallToolResult {
+        CallToolResult::success(vec![Content::text(
+            protocol_guide::PROTOCOL_GUIDE.to_string(),
+        )])
     }
 }
 
@@ -823,13 +965,42 @@ pub async fn run() -> anyhow::Result<()> {
 
     sqlx::migrate!().run(&pool).await?;
 
+    // Read timeout from env (default 600 s).
+    let timeout_secs: u64 = std::env::var("ASK_HUMAN_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600);
+    let ask_state = Arc::new(AskHumanState::new(
+        pool.clone(),
+        std::time::Duration::from_secs(timeout_secs),
+    ));
+
+    // Startup cleanup: remove non-pending questions from previous sessions.
+    sqlx::query!("DELETE FROM questions WHERE status != 'pending'")
+        .execute(&pool)
+        .await?;
+
+    let ask_state_clone = Arc::clone(&ask_state);
     let service = StreamableHttpService::new(
-        move || Ok(MailboxServer::new(pool.clone())),
+        move || Ok(MailboxServer::new(pool.clone(), Arc::clone(&ask_state_clone))),
         LocalSessionManager::default().into(),
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
 
-    let router = axum::Router::new().nest_service("/mcp", service);
+    let router = axum::Router::new()
+        .nest_service("/mcp", service)
+        .route("/", axum::routing::get(ask_human::serve_index))
+        .route("/api/questions", axum::routing::get(ask_human::list_questions))
+        .route(
+            "/api/questions/events",
+            axum::routing::get(ask_human::sse_events),
+        )
+        .route(
+            "/api/questions/:id/answer",
+            axum::routing::post(ask_human::submit_answer),
+        )
+        .with_state(ask_state);
+
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
     tracing::info!("MCP at 0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;

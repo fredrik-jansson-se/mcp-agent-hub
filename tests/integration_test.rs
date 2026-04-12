@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use mcp_mailbox::{
     BroadcastParams, GetHistoryParams, MailboxServer, ReceiveMessagesParams, RegisterAgentParams,
-    SendAndWaitParams, SendMessageParams,
+    SendAndWaitParams, SendMessageParams, ask_human::AskHumanState,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use sqlx::SqlitePool;
@@ -16,7 +18,11 @@ async fn test_pool() -> SqlitePool {
 }
 
 fn server(pool: SqlitePool) -> MailboxServer {
-    MailboxServer::new(pool)
+    let state = Arc::new(AskHumanState::new(
+        pool.clone(),
+        std::time::Duration::from_secs(600),
+    ));
+    MailboxServer::new(pool, state)
 }
 
 /// Extract the text content from a successful CallToolResult.
@@ -69,7 +75,7 @@ async fn us1_send_with_thread_id_and_filter() {
 
     // Fetch with thread_id filter — only the tagged message is returned
     let json = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: Some("req-42".into()),
         }))
@@ -82,7 +88,7 @@ async fn us1_send_with_thread_id_and_filter() {
 
     // Fetch without filter — only the unthreaded message remains
     let json2 = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
         }))
@@ -109,7 +115,7 @@ async fn us1_thread_id_field_in_returned_messages() {
     );
 
     let json = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "b".into(),
             thread_id: None,
         }))
@@ -151,7 +157,7 @@ async fn us1_receive_returns_empty_for_wrong_thread() {
     );
 
     let json = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "b".into(),
             thread_id: Some("thread-B".into()),
         }))
@@ -406,7 +412,7 @@ async fn us5_broadcast_reaches_all_non_sender_agents() {
     // Bob and Carol should have the message
     for recipient in ["bob", "carol"] {
         let json = ok_text(
-            s.receive_messages(Parameters(ReceiveMessagesParams {
+            s.wait_for_message(Parameters(ReceiveMessagesParams {
                 receiver: recipient.into(),
                 thread_id: None,
             }))
@@ -439,7 +445,7 @@ async fn us5_sender_does_not_receive_own_broadcast() {
     );
 
     let json = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "alice".into(),
             thread_id: None,
         }))
@@ -532,7 +538,7 @@ async fn us1_read_message_marked_not_deleted() {
     );
 
     let json = ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
         }))
@@ -590,7 +596,7 @@ async fn us1_read_status_visible_in_history() {
     );
 
     ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
         }))
@@ -638,7 +644,7 @@ async fn us2_get_history_all_messages_for_agent() {
 
     // Receive all — both become read
     ok_text(
-        s.receive_messages(Parameters(ReceiveMessagesParams {
+        s.wait_for_message(Parameters(ReceiveMessagesParams {
             receiver: "bob".into(),
             thread_id: None,
         }))

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO questions (id, question_text, submitted_at, status) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "694d940da3b5ee4e8f8ff066c2dd9f765ead1c44a8b1ccae9aab0c790f7ea478"
+}

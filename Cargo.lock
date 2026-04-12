@@ -982,12 +982,14 @@ dependencies = [
  "anyhow",
  "axum",
  "dotenvy",
+ "futures",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "sqlx",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
@@ -1976,6 +1978,7 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

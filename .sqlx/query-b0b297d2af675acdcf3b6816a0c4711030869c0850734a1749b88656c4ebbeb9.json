@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM questions WHERE status != 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "b0b297d2af675acdcf3b6816a0c4711030869c0850734a1749b88656c4ebbeb9"
+}

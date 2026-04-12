@@ -1,0 +1,9 @@
+#!/bin/sh
+
+set -eu
+
+cargo sqlx prepare
+docker buildx build \
+  -t "$1" \
+  --load \
+  .

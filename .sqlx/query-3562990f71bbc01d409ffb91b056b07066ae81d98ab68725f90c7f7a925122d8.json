@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, question_text, submitted_at, status FROM questions ORDER BY submitted_at ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "question_text",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "submitted_at",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3562990f71bbc01d409ffb91b056b07066ae81d98ab68725f90c7f7a925122d8"
+}

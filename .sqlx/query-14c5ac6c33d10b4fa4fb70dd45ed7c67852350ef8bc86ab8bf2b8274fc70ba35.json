@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT submitted_at FROM questions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "submitted_at",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "14c5ac6c33d10b4fa4fb70dd45ed7c67852350ef8bc86ab8bf2b8274fc70ba35"
+}
