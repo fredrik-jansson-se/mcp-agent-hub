@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT receiver, COUNT(*) AS cnt FROM messages WHERE read = 0 GROUP BY receiver ORDER BY receiver",
+  "describe": {
+    "columns": [
+      {
+        "name": "receiver",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "cnt",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dafb818d42245d508fcbeacc1ad40b7e18cfeea3cddd238401df33672d8ff8e4"
+}
