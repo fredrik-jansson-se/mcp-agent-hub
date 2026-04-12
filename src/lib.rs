@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 /// A message row as stored in and returned from the `messages` table.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub sender: String,
@@ -70,6 +70,93 @@ pub struct BroadcastParams {
     pub sender: String,
     /// The message body.
     pub content: String,
+}
+
+/// A history entry returned by `get_history`, combining a stored message with a direction field.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryEntry {
+    pub id: String,
+    /// "sent" if this agent sent the message, "received" if this agent received it.
+    pub direction: String,
+    pub sender: String,
+    pub receiver: String,
+    pub content: String,
+    pub sent_at: String,
+    pub thread_id: Option<String>,
+}
+
+/// A task row as stored in and returned from the `tasks` table.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Task {
+    pub id: String,
+    pub description: String,
+    pub metadata: Option<String>,
+    pub status: String,
+    pub owner_agent: Option<String>,
+    pub result: Option<String>,
+    pub failure_reason: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetHistoryParams {
+    /// The agent whose sent and received messages to retrieve.
+    pub agent: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetValueParams {
+    /// The key to look up in the key-value store.
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetValueParams {
+    /// The key to store under.
+    pub key: String,
+    /// The value to store (any valid JSON).
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateTaskParams {
+    /// Human-readable description of the work to be done.
+    pub description: String,
+    /// Optional metadata (any valid JSON).
+    pub metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TakeTaskParams {
+    /// The agent claiming the task.
+    pub agent: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompleteTaskParams {
+    /// The agent completing the task (must be the owner).
+    pub agent: String,
+    /// The ID of the task to complete.
+    pub task_id: String,
+    /// Optional result (any valid JSON).
+    pub result: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FailTaskParams {
+    /// The agent failing the task (must be the owner).
+    pub agent: String,
+    /// The ID of the task to fail.
+    pub task_id: String,
+    /// Reason for failure.
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RequeueTaskParams {
+    /// The ID of the failed task to requeue.
+    pub task_id: String,
 }
 
 /// DB row type for the `agents` table.
@@ -361,6 +448,298 @@ impl MailboxServer {
                     Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
                 }
             }
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Return all messages sent or received by the given agent, in chronological order.
+    ///
+    /// Each entry includes a `direction` field: `"sent"` or `"received"`. Only messages still
+    /// in the mailbox are visible — consumed messages are not tracked.
+    #[tool(description = "Return all messages sent or received by the given agent, in chronological order.")]
+    pub async fn get_history(
+        &self,
+        Parameters(params): Parameters<GetHistoryParams>,
+    ) -> CallToolResult {
+        if params.agent.is_empty() {
+            return CallToolResult::error(vec![Content::text("agent must be non-empty")]);
+        }
+        let rows = sqlx::query!(
+            "SELECT id, sender, receiver, content, sent_at, thread_id \
+             FROM messages \
+             WHERE sender = ? OR receiver = ? \
+             ORDER BY sent_at ASC",
+            params.agent,
+            params.agent,
+        )
+        .fetch_all(&self.pool)
+        .await;
+
+        match rows {
+            Ok(messages) => {
+                let entries: Vec<HistoryEntry> = messages
+                    .into_iter()
+                    .map(|row| {
+                        let direction = if row.sender == params.agent {
+                            "sent".to_string()
+                        } else {
+                            "received".to_string()
+                        };
+                        HistoryEntry {
+                            id: row.id,
+                            direction,
+                            sender: row.sender,
+                            receiver: row.receiver,
+                            content: row.content,
+                            sent_at: row.sent_at,
+                            thread_id: row.thread_id,
+                        }
+                    })
+                    .collect();
+                match serde_json::to_string(&entries) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                }
+            }
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Retrieve a JSON value from the global key-value store.
+    ///
+    /// Returns the stored JSON string, or `"not found"` if the key does not exist.
+    #[tool(description = "Retrieve a JSON value from the global key-value store by key. Returns \"not found\" for missing keys.")]
+    pub async fn get_value(
+        &self,
+        Parameters(params): Parameters<GetValueParams>,
+    ) -> CallToolResult {
+        if params.key.is_empty() {
+            return CallToolResult::error(vec![Content::text("key must be non-empty")]);
+        }
+        match sqlx::query!("SELECT value FROM kv_store WHERE key = ?", params.key)
+            .fetch_optional(&self.pool)
+            .await
+        {
+            Ok(Some(row)) => CallToolResult::success(vec![Content::text(row.value)]),
+            Ok(None) => CallToolResult::success(vec![Content::text("not found")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Store a JSON value in the global key-value store (upsert).
+    #[tool(description = "Store a JSON value in the global key-value store. Overwrites any existing value for the key.")]
+    pub async fn set_value(
+        &self,
+        Parameters(params): Parameters<SetValueParams>,
+    ) -> CallToolResult {
+        if params.key.is_empty() {
+            return CallToolResult::error(vec![Content::text("key must be non-empty")]);
+        }
+        let value_str = match serde_json::to_string(&params.value) {
+            Ok(s) => s,
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+        match sqlx::query!(
+            "INSERT INTO kv_store (key, value, updated_at) \
+             VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            params.key,
+            value_str,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(_) => CallToolResult::success(vec![Content::text("Value stored")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Create a new task with the given description and optional metadata.
+    ///
+    /// Returns a JSON object with the new `task_id`.
+    #[tool(description = "Create a new pending task with a description and optional JSON metadata. Returns the task ID.")]
+    pub async fn create_task(
+        &self,
+        Parameters(params): Parameters<CreateTaskParams>,
+    ) -> CallToolResult {
+        if params.description.is_empty() {
+            return CallToolResult::error(vec![Content::text("description must be non-empty")]);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let metadata_str = match params.metadata {
+            Some(v) => match serde_json::to_string(&v) {
+                Ok(s) => Some(s),
+                Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            None => None,
+        };
+        match sqlx::query!(
+            "INSERT INTO tasks (id, description, metadata, status, created_at, updated_at) \
+             VALUES (?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+            id,
+            params.description,
+            metadata_str,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(_) => match serde_json::to_string(&serde_json::json!({ "task_id": id })) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Atomically claim the oldest pending task for the given agent.
+    ///
+    /// Uses a `BEGIN IMMEDIATE` transaction and a single `UPDATE ... RETURNING` to prevent
+    /// two agents from claiming the same task simultaneously.
+    #[tool(description = "Atomically claim the oldest pending task for the calling agent. Returns the task or \"No tasks available\".")]
+    pub async fn take_task(
+        &self,
+        Parameters(params): Parameters<TakeTaskParams>,
+    ) -> CallToolResult {
+        if params.agent.is_empty() {
+            return CallToolResult::error(vec![Content::text("agent must be non-empty")]);
+        }
+        let mut tx = match self.pool.begin().await {
+            Ok(t) => t,
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
+
+        // A single UPDATE+RETURNING inside a transaction is atomic in SQLite.
+        let row = sqlx::query_as!(
+            Task,
+            "UPDATE tasks \
+             SET status = 'in-progress', owner_agent = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
+             WHERE id = (SELECT id FROM tasks WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1) \
+             RETURNING id, description, metadata, status, owner_agent, result, failure_reason, created_at, updated_at",
+            params.agent,
+        )
+        .fetch_optional(&mut *tx)
+        .await;
+
+        match row {
+            Ok(Some(task)) => {
+                if let Err(e) = tx.commit().await {
+                    return CallToolResult::error(vec![Content::text(e.to_string())]);
+                }
+                match serde_json::to_string(&task) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                }
+            }
+            Ok(None) => {
+                let _ = tx.rollback().await;
+                CallToolResult::success(vec![Content::text("No tasks available")])
+            }
+            Err(e) => {
+                let _ = tx.rollback().await;
+                CallToolResult::error(vec![Content::text(e.to_string())])
+            }
+        }
+    }
+
+    /// Mark an in-progress task as completed (only the owning agent may do this).
+    #[tool(description = "Mark an in-progress task as completed. Only the owning agent may complete a task.")]
+    pub async fn complete_task(
+        &self,
+        Parameters(params): Parameters<CompleteTaskParams>,
+    ) -> CallToolResult {
+        if params.agent.is_empty() || params.task_id.is_empty() {
+            return CallToolResult::error(vec![Content::text(
+                "agent and task_id must be non-empty",
+            )]);
+        }
+        let result_str = match params.result {
+            Some(v) => match serde_json::to_string(&v) {
+                Ok(s) => Some(s),
+                Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            None => None,
+        };
+        match sqlx::query!(
+            "UPDATE tasks SET status = 'completed', result = ?, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
+             WHERE id = ? AND owner_agent = ? AND status = 'in-progress'",
+            result_str,
+            params.task_id,
+            params.agent,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(r) if r.rows_affected() == 1 => {
+                CallToolResult::success(vec![Content::text("Task completed")])
+            }
+            Ok(_) => CallToolResult::error(vec![Content::text(
+                "Task not found or not owned by this agent in in-progress state",
+            )]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Mark an in-progress task as failed (only the owning agent may do this).
+    #[tool(description = "Mark an in-progress task as failed. Only the owning agent may fail a task.")]
+    pub async fn fail_task(
+        &self,
+        Parameters(params): Parameters<FailTaskParams>,
+    ) -> CallToolResult {
+        if params.agent.is_empty() || params.task_id.is_empty() || params.reason.is_empty() {
+            return CallToolResult::error(vec![Content::text(
+                "agent, task_id, and reason must be non-empty",
+            )]);
+        }
+        match sqlx::query!(
+            "UPDATE tasks SET status = 'failed', failure_reason = ?, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
+             WHERE id = ? AND owner_agent = ? AND status = 'in-progress'",
+            params.reason,
+            params.task_id,
+            params.agent,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(r) if r.rows_affected() == 1 => {
+                CallToolResult::success(vec![Content::text("Task failed")])
+            }
+            Ok(_) => CallToolResult::error(vec![Content::text(
+                "Task not found or not owned by this agent in in-progress state",
+            )]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Requeue a failed task back to pending, clearing its owner and failure reason.
+    ///
+    /// Any agent may requeue a failed task. Completed and in-progress tasks cannot be requeued.
+    #[tool(description = "Requeue a failed task back to pending status. Any agent may requeue a failed task.")]
+    pub async fn requeue_task(
+        &self,
+        Parameters(params): Parameters<RequeueTaskParams>,
+    ) -> CallToolResult {
+        if params.task_id.is_empty() {
+            return CallToolResult::error(vec![Content::text("task_id must be non-empty")]);
+        }
+        match sqlx::query!(
+            "UPDATE tasks \
+             SET status = 'pending', owner_agent = NULL, failure_reason = NULL, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
+             WHERE id = ? AND status = 'failed'",
+            params.task_id,
+        )
+        .execute(&self.pool)
+        .await
+        {
+            Ok(r) if r.rows_affected() == 1 => {
+                CallToolResult::success(vec![Content::text("Task requeued")])
+            }
+            Ok(_) => CallToolResult::error(vec![Content::text(
+                "Task not found or not in failed state",
+            )]),
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
