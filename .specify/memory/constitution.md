@@ -1,50 +1,141 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+SYNC IMPACT REPORT
+==================
+Version change: (unversioned template) → 1.0.0
+Type: MINOR — initial fill of all principles and governance sections from template state.
+
+Modified principles: N/A (initial ratification — all sections are new)
+
+Added sections:
+  - I. MCP Protocol Compliance
+  - II. Async-First Design
+  - III. Durable SQLite Persistence
+  - IV. Input Validation & Error Safety
+  - V. Simplicity & Minimal Scope
+  - Technology Stack
+  - Development Workflow
+  - Governance
+
+Removed sections: N/A
+
+Templates requiring updates:
+  ✅ .specify/templates/plan-template.md  — Constitution Check section present; aligns with principles
+  ✅ .specify/templates/spec-template.md  — Requirements format aligns with validation/scope principles
+  ✅ .specify/templates/tasks-template.md — Task phases align with principle-driven categories
+  ⚠  specs/001-mcp-mailbox-server/quickstart.md — still references PostgreSQL; MUST be updated
+     to reflect SQLite (DATABASE_URL pointing to a .db file, no createdb step)
+
+Follow-up TODOs:
+  - Update quickstart.md to reference SQLite instead of PostgreSQL
+-->
+
+# mcp-mailbox Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. MCP Protocol Compliance
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+The server MUST implement the MCP protocol correctly via the `rmcp` crate.
+All exposed tools MUST declare a valid JSON Schema for their input arguments.
+Tool responses MUST use the MCP-defined result/error envelope — raw panics or
+unhandled Rust errors MUST NOT propagate to the MCP caller.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+*Rationale*: Interoperability with any spec-compliant MCP client depends on
+strict protocol adherence. Deviations silently break client integrations.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### II. Async-First Design
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+All I/O operations (database access, HTTP handling) MUST be implemented using
+`async`/`await` with the `tokio` runtime.
+Blocking operations (synchronous file I/O, `std::thread::sleep`, CPU-bound
+loops) are PROHIBITED inside async tasks without explicit `spawn_blocking`.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+*Rationale*: The server handles concurrent MCP requests over HTTP. Blocking
+the tokio thread pool causes latency spikes and deadlocks under load.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+### III. Durable SQLite Persistence
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+All messages MUST be stored in SQLite via `sqlx`.
+The database schema MUST be automatically applied on startup using
+`CREATE TABLE IF NOT EXISTS` — no external migration tooling is required.
+The server MUST fail fast (log error + `std::process::exit` with non-zero
+code) if the SQLite database file cannot be opened or migrated on startup.
+Messages persist indefinitely; no TTL, eviction, or count limit is applied.
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+*Rationale*: Consumers of `receive_messages` rely on durability across
+restarts. Fail-fast on startup prevents silent data loss from a misconfigured
+`DATABASE_URL`.
+
+### IV. Input Validation & Error Safety
+
+All tool inputs (`sender`, `receiver`, `content`) MUST be validated before any
+database interaction.
+Empty strings for any required field MUST return a structured MCP tool error
+response — not a panic, server exit, or unhandled `Result::unwrap`.
+Validation MUST occur at the tool boundary (the MCP handler), not deep inside
+service or storage layers.
+
+*Rationale*: Graceful error responses preserve server availability. Panics on
+bad input are a reliability and security risk.
+
+### V. Simplicity & Minimal Scope
+
+Only add crate dependencies that are demonstrably necessary for the current
+feature set. YAGNI applies: do not implement authentication, pagination,
+message deletion, read receipts, or a GUI unless explicitly added to scope.
+Complexity MUST be justified against a simpler alternative before introduction.
+
+*Rationale*: The mailbox is an infrastructure utility. Scope creep increases
+maintenance burden and attack surface without corresponding value.
+
+## Technology Stack
+
+- **Language**: Rust 1.87+, edition 2024
+- **MCP SDK**: `rmcp` 1.4.0 (features: `server`, `macros`,
+  `transport-streamable-http-server`)
+- **HTTP runtime**: `axum` 0.8 on `tokio` 1.51
+- **Database**: SQLite via `sqlx` 0.8.6; connection configured via the
+  `DATABASE_URL` environment variable (path to a `.db` file)
+- **Serialization**: `serde` + `serde_json` + `schemars` 1.0
+- **IDs**: `uuid` 1 (v4)
+- **Error handling**: `anyhow` 1
+- **Observability**: `tracing` + `tracing-subscriber` with `env-filter`
+
+Deviations from this stack MUST be recorded as a constitution amendment.
+
+## Development Workflow
+
+- `cargo clippy` MUST pass (zero warnings) before every build and before
+  opening a PR.
+- `cargo test` MUST pass before merging any change.
+- The combined gate `cargo test && cargo clippy` is the canonical CI check.
+- Complicated or non-obvious functions MUST include doc comments (`///`)
+  explaining intent and invariants.
+- Environment configuration is loaded via `dotenvy`; a `.env` file at the
+  project root is the standard local-development mechanism.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution supersedes all other project practices. When the constitution
+conflicts with a plan, spec, or task document, the constitution wins and the
+other document MUST be updated to align.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Amendment procedure**:
+1. Propose the change in a feature spec or PR description.
+2. Increment `CONSTITUTION_VERSION` following semantic versioning:
+   - MAJOR: backward-incompatible governance change or principle removal.
+   - MINOR: new principle or section added.
+   - PATCH: clarification, wording, or typo fix.
+3. Update `LAST_AMENDED_DATE` to today's date (ISO 8601).
+4. Propagate changes to any dependent templates or docs and record them in the
+   Sync Impact Report HTML comment at the top of this file.
+
+**Compliance review**: Every PR MUST verify compliance with all five Core
+Principles. The Constitution Check section in `plan-template.md` is the
+gate — it MUST be completed before Phase 0 research and re-checked after Phase 1
+design.
+
+**Runtime guidance**: See `CLAUDE.md` at the project root for agent-specific
+development instructions (linting, documentation standards).
+
+**Version**: 1.0.0 | **Ratified**: 2026-04-12 | **Last Amended**: 2026-04-12

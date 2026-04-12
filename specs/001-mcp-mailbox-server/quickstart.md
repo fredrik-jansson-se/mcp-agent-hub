@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Rust 1.87+ (edition 2024)
-- PostgreSQL 13+ running locally
+- No external database server required — SQLite is embedded
 
 ## Setup
 
@@ -12,22 +12,17 @@
 Create a `.env` file in the project root:
 
 ```env
-DATABASE_URL=postgres://user:password@localhost/mcp_mailbox
+DATABASE_URL=sqlite://dev.db
 ```
 
-### 2. Create the database
+The database file is created automatically on first run. No migration tooling
+is required. The server automatically creates the `messages` table on startup.
 
-```bash
-createdb mcp_mailbox
-```
-
-No migration tooling is required. The server automatically creates the `mcpmailbox` schema and `messages` table on startup.
-
-### 3. Build and run
+### 2. Build and run
 
 ```bash
 cargo build --release
-DATABASE_URL=postgres://user:password@localhost/mcp_mailbox ./target/release/mcp-mailbox
+DATABASE_URL=sqlite://dev.db ./target/release/mcp-mailbox
 ```
 
 The server starts and listens on `http://0.0.0.0:8080`. The MCP endpoint is at `/mcp`.
