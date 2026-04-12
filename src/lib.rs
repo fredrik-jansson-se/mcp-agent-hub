@@ -1082,7 +1082,7 @@ pub async fn run() -> anyhow::Result<()> {
             axum::routing::get(ask_human::sse_events),
         )
         .route(
-            "/api/questions/:id/answer",
+            "/api/questions/{id}/answer",
             axum::routing::post(ask_human::submit_answer),
         )
         .with_state(ask_state);
