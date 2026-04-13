@@ -71,10 +71,35 @@
     #conn-status { position: fixed; top: 0.5rem; right: 1rem; font-size: 0.75rem; }
     .conn-ok  { color: #198754; }
     .conn-err { color: #dc3545; }
+
+    /* ── Data tables section ─────────────────────────────────────────────── */
+    #data-tables { margin-top: 3rem; }
+    #data-tables h2 { margin-top: 0; }
+    #data-tables h3 { font-size: 1rem; color: #343a40; margin: 1.5rem 0 0.4rem; }
+    .row-count { font-size: 0.78rem; color: #6c757d; margin: 0 0 0.5rem; }
+    .table-container { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.82rem; }
+    th, td { border: 1px solid #dee2e6; padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; white-space: nowrap; }
+    th { background: #f1f3f5; font-weight: 600; }
+    td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+    #data-tables .empty-state { color: #6c757d; font-style: italic; font-size: 0.85rem; padding: 0.4rem 0; }
+    #data-poll-status { margin-left: 0.75rem; font-size: 0.78rem; font-weight: 600; }
+    .poll-ok  { color: #198754; }
+    .poll-err { color: #dc3545; }
+
+    /* ── Task status badges ──────────────────────────────────────────────── */
+    .status-pending     { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.72rem; font-weight: 600; background: #cfe2ff; color: #084298; }
+    .status-in-progress { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.72rem; font-weight: 600; background: #fff3cd; color: #664d03; }
+    .status-completed   { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.72rem; font-weight: 600; background: #d1e7dd; color: #0a3622; }
+    .status-failed      { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.72rem; font-weight: 600; background: #f8d7da; color: #58151c; }
+
+    /* ── Message read state ──────────────────────────────────────────────── */
+    .msg-unread td { font-weight: 600; }
+    .msg-read   td { color: #6c757d; }
   </style>
 </head>
 <body>
-  <h1>Ask Human</h1>
+  <h1>Ask Human <span id="data-poll-status"></span></h1>
   <p class="subtitle">Questions submitted by agents waiting for your response.</p>
   <span id="conn-status"></span>
 
@@ -86,6 +111,41 @@
 
   <h2>Answered</h2>
   <div id="section-answered"><p class="empty-state">No answered questions.</p></div>
+
+  <!-- ── Live data tables ─────────────────────────────────────────────────── -->
+  <section id="data-tables">
+    <h2>Live System Data</h2>
+
+    <div id="tbl-agents">
+      <h3>Agents</h3>
+      <p class="row-count"></p>
+      <div class="table-container"></div>
+    </div>
+
+    <div id="tbl-messages">
+      <h3>Messages</h3>
+      <p class="row-count"></p>
+      <div class="table-container"></div>
+    </div>
+
+    <div id="tbl-kv">
+      <h3>KV Store</h3>
+      <p class="row-count"></p>
+      <div class="table-container"></div>
+    </div>
+
+    <div id="tbl-tasks">
+      <h3>Tasks</h3>
+      <p class="row-count"></p>
+      <div class="table-container"></div>
+    </div>
+
+    <div id="tbl-questions">
+      <h3>Questions</h3>
+      <p class="row-count"></p>
+      <div class="table-container"></div>
+    </div>
+  </section>
 
   <script>
     // ── Helpers ────────────────────────────────────────────────────────────
@@ -246,6 +306,154 @@
     // ── Boot ───────────────────────────────────────────────────────────────
     loadQuestions();
     connectSSE();
+
+    // ── Data table helpers ─────────────────────────────────────────────────
+
+    /** Truncate `s` to `n` characters, appending `…` if longer. */
+    function trunc(s, n) {
+      if (typeof s !== 'string') s = String(s ?? '');
+      return s.length > n ? s.slice(0, n) + '…' : s;
+    }
+
+    /**
+     * Render `data` (shape: `{rows: [...], total: number}`) as an HTML table
+     * inside `containerId`.
+     *
+     * `columns` is an array of `{key, label, render?, truncate?}`:
+     *   - `render(row)` — optional; returns an HTML string for the cell
+     *   - `truncate` — optional; if truthy, applies trunc(value, 120) and
+     *                  sets a `title` attribute with the full value
+     *
+     * Updates the sibling `.row-count` element with "Showing N of M total".
+     */
+    function renderTable(containerId, data, columns) {
+      const section = document.getElementById(containerId);
+      const container = section.querySelector('.table-container');
+      const rowCountEl = section.querySelector('.row-count');
+
+      rowCountEl.textContent = `Showing ${data.rows.length} of ${data.total} total`;
+
+      if (data.rows.length === 0) {
+        container.innerHTML = '<p class="empty-state">No data</p>';
+        return;
+      }
+
+      const thead = columns.map(c => `<th>${escHtml(c.label)}</th>`).join('');
+      const tbody = data.rows.map(row => {
+        const rowClass = row.read === false ? 'msg-unread' : row.read === true ? 'msg-read' : '';
+        const cells = columns.map(c => {
+          if (c.render) {
+            return `<td>${c.render(row)}</td>`;
+          }
+          const raw = row[c.key] ?? '';
+          if (c.truncate) {
+            const display = trunc(String(raw), 120);
+            return `<td title="${escHtml(String(raw))}">${escHtml(display)}</td>`;
+          }
+          return `<td>${escHtml(String(raw))}</td>`;
+        }).join('');
+        return `<tr${rowClass ? ` class="${rowClass}"` : ''}>${cells}</tr>`;
+      }).join('');
+
+      container.innerHTML = `<table><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+    }
+
+    // Column definitions for each table
+
+    const AGENTS_COLS = [
+      { key: 'name', label: 'Name' },
+      {
+        key: 'capabilities', label: 'Capabilities',
+        render: row => {
+          try {
+            return escHtml(JSON.parse(row.capabilities).join(', '));
+          } catch {
+            return escHtml(String(row.capabilities ?? ''));
+          }
+        }
+      },
+      { key: 'registered_at', label: 'Registered At' },
+    ];
+
+    const MESSAGES_COLS = [
+      { key: 'id', label: 'ID', truncate: true },
+      { key: 'sender', label: 'Sender' },
+      { key: 'receiver', label: 'Receiver' },
+      { key: 'content', label: 'Content', truncate: true },
+      { key: 'sent_at', label: 'Sent At' },
+      {
+        key: 'read', label: 'Read',
+        render: row => row.read ? 'yes' : '<strong>no</strong>'
+      },
+      { key: 'thread_id', label: 'Thread' },
+    ];
+
+    const KV_COLS = [
+      { key: 'key', label: 'Key' },
+      { key: 'value', label: 'Value', truncate: true },
+      { key: 'updated_at', label: 'Updated At' },
+    ];
+
+    const TASKS_COLS = [
+      { key: 'id', label: 'ID', truncate: true },
+      { key: 'description', label: 'Description', truncate: true },
+      {
+        key: 'status', label: 'Status',
+        render: row => {
+          const cls = 'status-' + (row.status || '').replace(/[^a-z-]/g, '');
+          return `<span class="${escHtml(cls)}">${escHtml(row.status ?? '')}</span>`;
+        }
+      },
+      { key: 'owner_agent', label: 'Owner' },
+      { key: 'created_at', label: 'Created' },
+      { key: 'updated_at', label: 'Updated' },
+    ];
+
+    const QUESTIONS_DATA_COLS = [
+      { key: 'id', label: 'ID', truncate: true },
+      { key: 'question_text', label: 'Question', truncate: true },
+      { key: 'status', label: 'Status' },
+      { key: 'submitted_at', label: 'Submitted At' },
+    ];
+
+    // ── Polling ────────────────────────────────────────────────────────────
+
+    async function pollAll() {
+      const endpoints = [
+        { url: '/api/data/agents',    id: 'tbl-agents',    cols: AGENTS_COLS },
+        { url: '/api/data/messages',  id: 'tbl-messages',  cols: MESSAGES_COLS },
+        { url: '/api/data/kv',        id: 'tbl-kv',        cols: KV_COLS },
+        { url: '/api/data/tasks',     id: 'tbl-tasks',     cols: TASKS_COLS },
+        { url: '/api/data/questions', id: 'tbl-questions', cols: QUESTIONS_DATA_COLS },
+      ];
+
+      const results = await Promise.allSettled(
+        endpoints.map(e => fetch(e.url).then(r => r.json()))
+      );
+
+      let anyError = false;
+      results.forEach((result, i) => {
+        if (result.status === 'fulfilled') {
+          renderTable(endpoints[i].id, result.value, endpoints[i].cols);
+        } else {
+          anyError = true;
+        }
+      });
+
+      const badge = document.getElementById('data-poll-status');
+      if (anyError) {
+        badge.textContent = '○ Offline';
+        badge.className = 'poll-err';
+      } else {
+        badge.textContent = '● Live';
+        badge.className = 'poll-ok';
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      pollAll();
+      setInterval(pollAll, 5000);
+    });
   </script>
 </body>
 </html>

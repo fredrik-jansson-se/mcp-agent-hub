@@ -70,6 +70,56 @@ pub enum SsePayload {
 
 // ── DB row ─────────────────────────────────────────────────────────────────
 
+/// Generic response envelope returned by all `/api/data/*` endpoints.
+#[derive(Serialize)]
+pub struct DataResponse<T> {
+    pub rows: Vec<T>,
+    pub total: i64,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct AgentDataRow {
+    pub name: String,
+    pub capabilities: String,
+    pub registered_at: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct MessageDataRow {
+    pub id: String,
+    pub sender: String,
+    pub receiver: String,
+    pub content: String,
+    pub sent_at: String,
+    pub read: bool,
+    pub thread_id: Option<String>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct KvDataRow {
+    pub key: String,
+    pub value: String,
+    pub updated_at: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct TaskDataRow {
+    pub id: String,
+    pub description: String,
+    pub status: String,
+    pub owner_agent: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct QuestionDataRow {
+    pub id: String,
+    pub question_text: String,
+    pub status: String,
+    pub submitted_at: String,
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct QuestionRow {
     pub id: String,
@@ -186,4 +236,155 @@ pub async fn sse_events(
         }
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+// ── GET /api/data/agents ───────────────────────────────────────────────────
+
+pub async fn get_agents_data(
+    State(state): State<std::sync::Arc<AskHumanState>>,
+) -> impl IntoResponse {
+    let rows = sqlx::query_as!(
+        AgentDataRow,
+        "SELECT name, capabilities, registered_at FROM agents ORDER BY registered_at DESC LIMIT 50"
+    )
+    .fetch_all(&state.pool)
+    .await;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM agents")
+        .fetch_one(&state.pool)
+        .await;
+
+    match (rows, total) {
+        (Ok(rows), Ok(total)) => Json(serde_json::json!({
+            "rows": rows,
+            "total": total
+        }))
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+// ── GET /api/data/messages ─────────────────────────────────────────────────
+
+pub async fn get_messages_data(
+    State(state): State<std::sync::Arc<AskHumanState>>,
+) -> impl IntoResponse {
+    let rows = sqlx::query_as!(
+        MessageDataRow,
+        r#"SELECT id, sender, receiver, content, sent_at, read as "read: bool", thread_id
+           FROM messages ORDER BY sent_at DESC LIMIT 50"#
+    )
+    .fetch_all(&state.pool)
+    .await;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM messages")
+        .fetch_one(&state.pool)
+        .await;
+
+    match (rows, total) {
+        (Ok(rows), Ok(total)) => Json(serde_json::json!({
+            "rows": rows,
+            "total": total
+        }))
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+// ── GET /api/data/kv ───────────────────────────────────────────────────────
+
+pub async fn get_kv_data(
+    State(state): State<std::sync::Arc<AskHumanState>>,
+) -> impl IntoResponse {
+    let rows = sqlx::query_as!(
+        KvDataRow,
+        "SELECT key, value, updated_at FROM kv_store ORDER BY updated_at DESC LIMIT 50"
+    )
+    .fetch_all(&state.pool)
+    .await;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM kv_store")
+        .fetch_one(&state.pool)
+        .await;
+
+    match (rows, total) {
+        (Ok(rows), Ok(total)) => Json(serde_json::json!({
+            "rows": rows,
+            "total": total
+        }))
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+// ── GET /api/data/tasks ────────────────────────────────────────────────────
+
+pub async fn get_tasks_data(
+    State(state): State<std::sync::Arc<AskHumanState>>,
+) -> impl IntoResponse {
+    let rows = sqlx::query_as!(
+        TaskDataRow,
+        "SELECT id, description, status, owner_agent, created_at, updated_at FROM tasks ORDER BY updated_at DESC LIMIT 50"
+    )
+    .fetch_all(&state.pool)
+    .await;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM tasks")
+        .fetch_one(&state.pool)
+        .await;
+
+    match (rows, total) {
+        (Ok(rows), Ok(total)) => Json(serde_json::json!({
+            "rows": rows,
+            "total": total
+        }))
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+// ── GET /api/data/questions ────────────────────────────────────────────────
+
+pub async fn get_questions_data(
+    State(state): State<std::sync::Arc<AskHumanState>>,
+) -> impl IntoResponse {
+    let rows = sqlx::query_as!(
+        QuestionDataRow,
+        "SELECT id, question_text, status, submitted_at FROM questions ORDER BY submitted_at DESC LIMIT 50"
+    )
+    .fetch_all(&state.pool)
+    .await;
+
+    let total = sqlx::query_scalar!("SELECT COUNT(*) FROM questions")
+        .fetch_one(&state.pool)
+        .await;
+
+    match (rows, total) {
+        (Ok(rows), Ok(total)) => Json(serde_json::json!({
+            "rows": rows,
+            "total": total
+        }))
+        .into_response(),
+        (Err(e), _) | (_, Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
 }

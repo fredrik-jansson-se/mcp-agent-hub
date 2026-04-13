@@ -1085,6 +1085,11 @@ pub async fn run() -> anyhow::Result<()> {
             "/api/questions/{id}/answer",
             axum::routing::post(ask_human::submit_answer),
         )
+        .route("/api/data/agents", axum::routing::get(ask_human::get_agents_data))
+        .route("/api/data/messages", axum::routing::get(ask_human::get_messages_data))
+        .route("/api/data/kv", axum::routing::get(ask_human::get_kv_data))
+        .route("/api/data/tasks", axum::routing::get(ask_human::get_tasks_data))
+        .route("/api/data/questions", axum::routing::get(ask_human::get_questions_data))
         .with_state(ask_state);
 
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());

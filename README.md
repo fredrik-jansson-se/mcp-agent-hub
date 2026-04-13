@@ -122,7 +122,12 @@ Task lifecycle: `pending` → `in-progress` → `completed` / `failed` → `pend
 
 ## Human operator web UI
 
-Open `http://<host>:22001/` in a browser. The page shows all pending questions in real time (via SSE) and lets the operator type an answer for each one.
+Open `http://<host>:22001/` in a browser. The page shows:
+
+- All pending questions in real time (via SSE), with an answer text box for each.
+- A **Live System Data** section at the bottom with five tables (Agents, Messages, KV Store, Tasks, Questions) that auto-refresh every 5 seconds without a page reload.
+
+The status badge in the page header shows **● Live** (green) when all five data endpoints are reachable, or **○ Offline** (red) when one or more fetches fail.
 
 ### REST API
 
@@ -130,9 +135,18 @@ The web page is backed by a small REST/SSE API that can also be used directly:
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/questions` | List all questions |
+| `GET` | `/api/questions` | List all questions (ASC, no limit) |
 | `GET` | `/api/questions/events` | SSE stream of `question_added`, `question_answered`, `question_timed_out` events |
 | `POST` | `/api/questions/{id}/answer` | Submit `{"answer": "..."}` for a pending question |
+| `GET` | `/api/data/agents` | Latest 50 registered agents + total count |
+| `GET` | `/api/data/messages` | Latest 50 messages (all mailboxes) + total count |
+| `GET` | `/api/data/kv` | Latest 50 KV store entries + total count |
+| `GET` | `/api/data/tasks` | Latest 50 tasks + total count |
+| `GET` | `/api/data/questions` | Latest 50 questions (summary view) + total count |
+
+All `/api/data/*` endpoints return `{"rows": [...], "total": <int>}`. Rows are ordered by most-recently-updated timestamp descending, capped at 50. On database error they return HTTP 500 `{"error": "..."}`.
+
+The `capabilities` field in `/api/data/agents` rows is a JSON array serialised as a string (matching the database storage format). The live table UI parses it for display.
 
 ## Building from source
 

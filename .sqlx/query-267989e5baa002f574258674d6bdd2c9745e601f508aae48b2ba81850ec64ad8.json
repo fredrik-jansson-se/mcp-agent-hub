@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, sender, receiver, content, sent_at, read as \"read: bool\", thread_id\n           FROM messages ORDER BY sent_at DESC LIMIT 50",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "sender",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "receiver",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "content",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "sent_at",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "read: bool",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "thread_id",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "267989e5baa002f574258674d6bdd2c9745e601f508aae48b2ba81850ec64ad8"
+}
