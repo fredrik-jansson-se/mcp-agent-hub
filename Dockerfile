@@ -29,7 +29,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 # Build the application — only this layer busts on source changes
 COPY . .
 ENV SQLX_OFFLINE=true
-RUN cargo build --release && cp target/release/mcp-agent-hub .
+# RUN cargo build --release && cp target/release/mcp-agent-hub .
 
 ####################################################################################################
 ## Files — collect runtime files and create unprivileged user
@@ -67,7 +67,7 @@ COPY --from=files --chown=10001:1000 \
 COPY --from=files --chown=10001:1000 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=files --chown=10001:1000 /usr/share/zoneinfo /usr/share/zoneinfo
 
-COPY --from=builder /app/mcp-agent-hub /bin/mcp-agent-hub
+# COPY --from=builder /app/mcp-agent-hub /bin/mcp-agent-hub
 
 USER mcp-agent-hub:mcp-agent-hub
 

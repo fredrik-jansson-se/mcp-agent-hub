@@ -9,7 +9,7 @@ docker run -d \
   --name mcp-agent-hub \
   -p 22001:22001 \
   -v mcp-data:/data \
-  ghcr.io/XXX/mcp-agent-hub:v0.1.0
+  ghcr.io/fredrik-jansson-se/mcp-agent-hub:v0.1.0
 ```
 
 The MCP endpoint is at `http://localhost:22001/mcp` (Streamable HTTP transport).  
@@ -31,7 +31,7 @@ The database file is created automatically on first start. Mount `/data` as a vo
 ```yaml
 services:
   mcp-agent-hub:
-    image: ghcr.io/XXX/mcp-agent-hub:v0.1.0
+    image: ghcr.io/fredrik-jansson-se/mcp-agent-hub:v0.1.0
     ports:
       - "22001:22001"
     volumes:
@@ -153,4 +153,4 @@ cargo test && cargo clippy
 docker build -t mcp-agent-hub .
 ```
 
-The image is built for `linux/amd64` and `linux/arm64`. Images are published automatically to `ghcr.io/XXX/mcp-agent-hub:<version>` on each version tag push.
+The image is built for `linux/amd64` and `linux/arm64`. Images are published automatically to `ghcr.io/fredrik-jansson-se/mcp-agent-hub:<version>` on each version tag push.
