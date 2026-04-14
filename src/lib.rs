@@ -113,6 +113,8 @@ pub struct Task {
     pub metadata: Option<String>,
     pub status: String,
     pub owner_agent: Option<String>,
+    /// JSON array of required capability strings; empty array means any agent may claim.
+    pub required_capabilities: String,
     pub result: Option<String>,
     pub failure_reason: Option<String>,
     pub created_at: String,
@@ -123,6 +125,11 @@ pub struct Task {
 pub struct GetHistoryParams {
     /// The agent whose sent and received messages to retrieve.
     pub agent: String,
+    /// Optional direction filter: `"sender"` returns only sent messages; `"receiver"` returns only
+    /// received messages. Absent means both directions.
+    pub role: Option<String>,
+    /// Optional thread filter: when provided, only messages with this `thread_id` are returned.
+    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -151,13 +158,23 @@ pub struct CreateTaskParams {
     pub description: String,
     /// Optional metadata (any valid JSON).
     pub metadata: Option<serde_json::Value>,
+    /// Optional list of capabilities an agent must possess to claim this task.
+    /// Duplicate entries are de-duplicated. Absent or empty means any agent may claim.
+    pub required_capabilities: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct TakeTaskParams {
+pub struct ClaimTaskParams {
     /// The agent claiming the task.
     pub agent: String,
+    /// Optional list of capabilities this agent possesses. Only tasks whose
+    /// `required_capabilities` are a subset of this list will be claimed.
+    /// Absent or empty means the agent has no special capabilities.
+    pub capabilities: Option<Vec<String>>,
 }
+
+/// Backward-compatible alias for [`ClaimTaskParams`].
+pub type TakeTaskParams = ClaimTaskParams;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CompleteTaskParams {
@@ -204,6 +221,7 @@ struct AgentRow {
     name: String,
     capabilities: String,
     registered_at: String,
+    last_seen: Option<String>,
 }
 
 /// Response shape returned by `list_agents`.
@@ -212,6 +230,19 @@ struct AgentResponse {
     name: String,
     capabilities: Vec<String>,
     registered_at: String,
+    last_seen: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeregisterAgentParams {
+    /// The name of the agent to remove from the registry (case-sensitive, non-empty).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetTaskParams {
+    /// The UUID of the task to retrieve (non-empty).
+    pub task_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -519,11 +550,12 @@ impl MailboxServer {
         };
         let cap_count = params.capabilities.len();
         match sqlx::query!(
-            "INSERT INTO agents (name, capabilities, registered_at) \
-             VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) \
+            "INSERT INTO agents (name, capabilities, registered_at, last_seen) \
+             VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) \
              ON CONFLICT(name) DO UPDATE SET \
                capabilities = excluded.capabilities, \
-               registered_at = excluded.registered_at",
+               registered_at = excluded.registered_at, \
+               last_seen = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
             params.name,
             capabilities_json,
         )
@@ -543,7 +575,7 @@ impl MailboxServer {
     pub async fn list_agents(&self) -> CallToolResult {
         let rows = sqlx::query_as!(
             AgentRow,
-            "SELECT name, capabilities, registered_at FROM agents ORDER BY name",
+            "SELECT name, capabilities, registered_at, last_seen FROM agents ORDER BY name",
         )
         .fetch_all(&self.pool)
         .await;
@@ -559,6 +591,7 @@ impl MailboxServer {
                             name: row.name,
                             capabilities,
                             registered_at: row.registered_at,
+                            last_seen: row.last_seen,
                         }
                     })
                     .collect();
@@ -585,44 +618,176 @@ impl MailboxServer {
         if params.agent.is_empty() {
             return CallToolResult::error(vec![Content::text("agent must be non-empty")]);
         }
-        let rows = sqlx::query!(
-            "SELECT id, sender, receiver, content, sent_at, thread_id, read \
-             FROM messages \
-             WHERE sender = ? OR receiver = ? \
-             ORDER BY sent_at ASC",
-            params.agent,
-            params.agent,
-        )
-        .fetch_all(&self.pool)
-        .await;
+        if let Some(ref role) = params.role
+            && role != "sender" && role != "receiver"
+        {
+            return CallToolResult::error(vec![Content::text(
+                "role must be \"sender\" or \"receiver\"",
+            )]);
+        }
 
-        match rows {
-            Ok(messages) => {
-                let entries: Vec<HistoryEntry> = messages
-                    .into_iter()
-                    .map(|row| {
-                        let direction = if row.sender == params.agent {
-                            "sent".to_string()
-                        } else {
-                            "received".to_string()
-                        };
-                        HistoryEntry {
+        let result: Result<Vec<HistoryEntry>, sqlx::Error> =
+            match (params.role.as_deref(), params.thread_id.as_deref()) {
+                (None, None) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE sender = ? OR receiver = ? ORDER BY sent_at ASC",
+                    params.agent,
+                    params.agent,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| {
+                            let direction = if row.sender == params.agent {
+                                "sent".to_string()
+                            } else {
+                                "received".to_string()
+                            };
+                            HistoryEntry {
+                                id: row.id,
+                                direction,
+                                sender: row.sender,
+                                receiver: row.receiver,
+                                content: row.content,
+                                sent_at: row.sent_at,
+                                thread_id: row.thread_id,
+                                read: row.read != 0,
+                            }
+                        })
+                        .collect()
+                }),
+
+                (Some("sender"), None) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE sender = ? ORDER BY sent_at ASC",
+                    params.agent,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| HistoryEntry {
                             id: row.id,
-                            direction,
+                            direction: "sent".to_string(),
                             sender: row.sender,
                             receiver: row.receiver,
                             content: row.content,
                             sent_at: row.sent_at,
                             thread_id: row.thread_id,
                             read: row.read != 0,
-                        }
-                    })
-                    .collect();
-                match serde_json::to_string(&entries) {
-                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
-                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
-                }
-            }
+                        })
+                        .collect()
+                }),
+
+                (Some("receiver"), None) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE receiver = ? ORDER BY sent_at ASC",
+                    params.agent,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| HistoryEntry {
+                            id: row.id,
+                            direction: "received".to_string(),
+                            sender: row.sender,
+                            receiver: row.receiver,
+                            content: row.content,
+                            sent_at: row.sent_at,
+                            thread_id: row.thread_id,
+                            read: row.read != 0,
+                        })
+                        .collect()
+                }),
+
+                (None, Some(tid)) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE (sender = ? OR receiver = ?) AND thread_id = ? \
+                     ORDER BY sent_at ASC",
+                    params.agent,
+                    params.agent,
+                    tid,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| {
+                            let direction = if row.sender == params.agent {
+                                "sent".to_string()
+                            } else {
+                                "received".to_string()
+                            };
+                            HistoryEntry {
+                                id: row.id,
+                                direction,
+                                sender: row.sender,
+                                receiver: row.receiver,
+                                content: row.content,
+                                sent_at: row.sent_at,
+                                thread_id: row.thread_id,
+                                read: row.read != 0,
+                            }
+                        })
+                        .collect()
+                }),
+
+                (Some("sender"), Some(tid)) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE sender = ? AND thread_id = ? ORDER BY sent_at ASC",
+                    params.agent,
+                    tid,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| HistoryEntry {
+                            id: row.id,
+                            direction: "sent".to_string(),
+                            sender: row.sender,
+                            receiver: row.receiver,
+                            content: row.content,
+                            sent_at: row.sent_at,
+                            thread_id: row.thread_id,
+                            read: row.read != 0,
+                        })
+                        .collect()
+                }),
+
+                (Some("receiver"), Some(tid)) => sqlx::query!(
+                    "SELECT id, sender, receiver, content, sent_at, thread_id, read \
+                     FROM messages WHERE receiver = ? AND thread_id = ? ORDER BY sent_at ASC",
+                    params.agent,
+                    tid,
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| HistoryEntry {
+                            id: row.id,
+                            direction: "received".to_string(),
+                            sender: row.sender,
+                            receiver: row.receiver,
+                            content: row.content,
+                            sent_at: row.sent_at,
+                            thread_id: row.thread_id,
+                            read: row.read != 0,
+                        })
+                        .collect()
+                }),
+
+                _ => unreachable!(), // role validated above
+            };
+
+        match result {
+            Ok(entries) => match serde_json::to_string(&entries) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
@@ -741,12 +906,25 @@ impl MailboxServer {
             },
             None => None,
         };
+        // De-duplicate required_capabilities and serialize to JSON
+        let required_caps_set: std::collections::HashSet<String> = params
+            .required_capabilities
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let mut required_caps_vec: Vec<String> = required_caps_set.into_iter().collect();
+        required_caps_vec.sort(); // stable ordering
+        let required_caps_str = match serde_json::to_string(&required_caps_vec) {
+            Ok(s) => s,
+            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+        };
         match sqlx::query!(
-            "INSERT INTO tasks (id, description, metadata, status, created_at, updated_at) \
-             VALUES (?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+            "INSERT INTO tasks (id, description, metadata, status, required_capabilities, created_at, updated_at) \
+             VALUES (?, ?, ?, 'pending', ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
             id,
             params.description,
             metadata_str,
+            required_caps_str,
         )
         .execute(&self.pool)
         .await
@@ -768,7 +946,7 @@ impl MailboxServer {
     )]
     pub async fn claim_task(
         &self,
-        Parameters(params): Parameters<TakeTaskParams>,
+        Parameters(params): Parameters<ClaimTaskParams>,
     ) -> CallToolResult {
         if params.agent.is_empty() {
             return CallToolResult::error(vec![Content::text("agent must be non-empty")]);
@@ -778,14 +956,52 @@ impl MailboxServer {
             Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
         };
 
-        // A single UPDATE+RETURNING inside a transaction is atomic in SQLite.
+        // Fetch all pending tasks ordered oldest-first for capability matching.
+        let pending = match sqlx::query!(
+            "SELECT id, required_capabilities FROM tasks WHERE status = 'pending' \
+             ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                let _ = tx.rollback().await;
+                return CallToolResult::error(vec![Content::text(e.to_string())]);
+            }
+        };
+
+        // Build a HashSet from the agent's declared capabilities for O(1) lookup.
+        let agent_caps: std::collections::HashSet<String> =
+            params.capabilities.unwrap_or_default().into_iter().collect();
+
+        // Find the oldest pending task whose required_capabilities ⊆ agent_caps.
+        let matching_id = pending.into_iter().find(|t| {
+            let required: Vec<String> =
+                serde_json::from_str(&t.required_capabilities).unwrap_or_default();
+            required.iter().all(|r| agent_caps.contains(r))
+        });
+
+        let task_id = match matching_id {
+            Some(t) => t.id,
+            None => {
+                let _ = tx.rollback().await;
+                return CallToolResult::success(vec![Content::text("No tasks available")]);
+            }
+        };
+
+        // Atomically claim the matched task. The WHERE status = 'pending' guard prevents
+        // double-claiming if another agent raced us between the SELECT and UPDATE.
         let row = sqlx::query_as!(
             Task,
             "UPDATE tasks \
-             SET status = 'in-progress', owner_agent = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
-             WHERE id = (SELECT id FROM tasks WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1) \
-             RETURNING id, description, metadata, status, owner_agent, result, failure_reason, created_at, updated_at",
+             SET status = 'in-progress', owner_agent = ?, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') \
+             WHERE id = ? AND status = 'pending' \
+             RETURNING id, description, metadata, status, owner_agent, \
+             required_capabilities, result, failure_reason, created_at, updated_at",
             params.agent,
+            task_id,
         )
         .fetch_optional(&mut *tx)
         .await;
@@ -801,6 +1017,7 @@ impl MailboxServer {
                 }
             }
             Ok(None) => {
+                // Another agent claimed this task in a race — treat as unavailable.
                 let _ = tx.rollback().await;
                 CallToolResult::success(vec![Content::text("No tasks available")])
             }
@@ -1081,8 +1298,9 @@ impl MailboxServer {
             // Filtered query — returns only tasks matching the validated status.
             match sqlx::query_as!(
                 Task,
-                "SELECT id, description, metadata, status, owner_agent, result, failure_reason, \
-                 created_at, updated_at FROM tasks WHERE status = ? ORDER BY created_at DESC",
+                "SELECT id, description, metadata, status, owner_agent, required_capabilities, \
+                 result, failure_reason, created_at, updated_at \
+                 FROM tasks WHERE status = ? ORDER BY created_at DESC",
                 s,
             )
             .fetch_all(&self.pool)
@@ -1098,8 +1316,9 @@ impl MailboxServer {
             // Unfiltered query — returns all tasks across all statuses.
             match sqlx::query_as!(
                 Task,
-                "SELECT id, description, metadata, status, owner_agent, result, failure_reason, \
-                 created_at, updated_at FROM tasks ORDER BY created_at DESC",
+                "SELECT id, description, metadata, status, owner_agent, required_capabilities, \
+                 result, failure_reason, created_at, updated_at \
+                 FROM tasks ORDER BY created_at DESC",
             )
             .fetch_all(&self.pool)
             .await
@@ -1123,6 +1342,65 @@ impl MailboxServer {
         CallToolResult::success(vec![Content::text(
             protocol_guide::PROTOCOL_GUIDE.to_string(),
         )])
+    }
+
+    /// Remove a registered agent from the registry by name.
+    #[tool(
+        description = "Remove a registered agent from the registry by name. Returns an error if the agent is not found."
+    )]
+    pub async fn deregister_agent(
+        &self,
+        Parameters(params): Parameters<DeregisterAgentParams>,
+    ) -> CallToolResult {
+        if params.name.is_empty() {
+            return CallToolResult::error(vec![Content::text("name must be non-empty")]);
+        }
+        match sqlx::query!("DELETE FROM agents WHERE name = ?", params.name)
+            .execute(&self.pool)
+            .await
+        {
+            Ok(r) if r.rows_affected() == 1 => CallToolResult::success(vec![Content::text(
+                format!("Agent '{}' deregistered", params.name),
+            )]),
+            Ok(_) => CallToolResult::error(vec![Content::text(format!(
+                "Agent '{}' not found",
+                params.name
+            ))]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Fetch a single task by its ID.
+    ///
+    /// Returns the full task JSON if found, `"not found"` (success) if the ID does not exist,
+    /// or an error if `task_id` is empty.
+    #[tool(
+        description = "Fetch a single task by its ID. Returns the task JSON, or \"not found\" (success) when the ID does not exist."
+    )]
+    pub async fn get_task(
+        &self,
+        Parameters(params): Parameters<GetTaskParams>,
+    ) -> CallToolResult {
+        if params.task_id.is_empty() {
+            return CallToolResult::error(vec![Content::text("task_id must be non-empty")]);
+        }
+        match sqlx::query_as!(
+            Task,
+            "SELECT id, description, metadata, status, owner_agent, required_capabilities, \
+             result, failure_reason, created_at, updated_at \
+             FROM tasks WHERE id = ?",
+            params.task_id,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        {
+            Ok(Some(task)) => match serde_json::to_string(&task) {
+                Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            },
+            Ok(None) => CallToolResult::success(vec![Content::text("not found")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE tasks SET status = 'in-progress', owner_agent = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = (SELECT id FROM tasks WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1) RETURNING id, description, metadata, status, owner_agent, result, failure_reason, created_at, updated_at",
+  "query": "UPDATE tasks SET status = 'in-progress', owner_agent = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'pending' RETURNING id, description, metadata, status, owner_agent, required_capabilities, result, failure_reason, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -29,28 +29,33 @@
         "type_info": "Text"
       },
       {
-        "name": "result",
+        "name": "required_capabilities",
         "ordinal": 5,
         "type_info": "Text"
       },
       {
-        "name": "failure_reason",
+        "name": "result",
         "ordinal": 6,
         "type_info": "Text"
       },
       {
-        "name": "created_at",
+        "name": "failure_reason",
         "ordinal": 7,
         "type_info": "Text"
       },
       {
-        "name": "updated_at",
+        "name": "created_at",
         "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 9,
         "type_info": "Text"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -58,11 +63,12 @@
       true,
       false,
       true,
+      false,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "f7ad16b599f1e5fc701c5c2be100ec8328208a3cbe28e58bc71657573abe9650"
+  "hash": "d977c0351518eef3550cc2a20c5315f5d33f2df8ba8685ea1f6c629b3ebaddf4"
 }

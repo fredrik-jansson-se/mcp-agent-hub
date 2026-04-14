@@ -16,7 +16,7 @@
 
 **Purpose**: Confirm the existing project compiles cleanly before touching any code.
 
-- [ ] T001 Run `cargo clippy && cargo test` against the current codebase and confirm zero errors before starting any changes
+- [X] T001 Run `cargo clippy && cargo test` against the current codebase and confirm zero errors before starting any changes
 
 **Checkpoint**: Green baseline confirmed — changes can proceed.
 
@@ -26,8 +26,8 @@
 
 **Purpose**: Write the two new SQLite migrations that US3 and US4 depend on. These must exist before their corresponding Rust code is compiled (sqlx compile-time query verification).
 
-- [ ] T002 [P] Create `migrations/0008_add_required_capabilities.sql` with `ALTER TABLE tasks ADD COLUMN required_capabilities TEXT NOT NULL DEFAULT '[]'`
-- [ ] T003 [P] Create `migrations/0009_add_agent_last_seen.sql` with `ALTER TABLE agents ADD COLUMN last_seen TEXT` followed by `UPDATE agents SET last_seen = registered_at WHERE last_seen IS NULL`
+- [X] T002 [P] Create `migrations/0008_add_required_capabilities.sql` with `ALTER TABLE tasks ADD COLUMN required_capabilities TEXT NOT NULL DEFAULT '[]'`
+- [X] T003 [P] Create `migrations/0009_add_agent_last_seen.sql` with `ALTER TABLE agents ADD COLUMN last_seen TEXT` followed by `UPDATE agents SET last_seen = registered_at WHERE last_seen IS NULL`
 
 **Checkpoint**: Both migrations in place — US3 and US4 Rust code can now reference the new columns.
 
@@ -41,7 +41,7 @@
 
 **Note**: Research confirmed the code-level bug is already corrected (the `#[tool]` proc macro derives the name from the method name `set_shared_value`). US1 deliverable is the regression test only.
 
-- [ ] T004 [US1] Add integration test `test_set_shared_value_round_trip` in `tests/` that stores a value via `set_shared_value`, reads it back via `get_shared_value`, and asserts equality; also assert the old misspelled name is absent from the tool listing
+- [X] T004 [US1] Add integration test `test_set_shared_value_round_trip` in `tests/` that stores a value via `set_shared_value`, reads it back via `get_shared_value`, and asserts equality; also assert the old misspelled name is absent from the tool listing
 
 **Checkpoint**: US1 fully functional and protected by test — `set_shared_value` write path verified end-to-end.
 
@@ -53,9 +53,9 @@
 
 **Independent Test**: Call `get_history(agent="A", role="sender")` → only sent messages; `get_history(agent="A", thread_id="T1")` → only thread T1; invalid `role` value → structured error.
 
-- [ ] T005 [US2] Extend `GetHistoryParams` struct in `src/lib.rs` with two new optional fields: `role: Option<String>` and `thread_id: Option<String>` (add `#[schemars]` annotations)
-- [ ] T006 [US2] Update the `get_history` tool method in `src/lib.rs`: validate `role` (must be `"sender"`, `"receiver"`, or absent — return `CallToolResult::error` for any other non-empty value); branch into four `sqlx::query!` variants (no-filter, role-only, thread_id-only, both) as described in research Decision 2
-- [ ] T007 [US2] Update `src/protocol_guide.rs` to document the new `role` and `thread_id` parameters for `get_history`, including valid values and behavior when combined
+- [X] T005 [US2] Extend `GetHistoryParams` struct in `src/lib.rs` with two new optional fields: `role: Option<String>` and `thread_id: Option<String>` (add `#[schemars]` annotations)
+- [X] T006 [US2] Update the `get_history` tool method in `src/lib.rs`: validate `role` (must be `"sender"`, `"receiver"`, or absent — return `CallToolResult::error` for any other non-empty value); branch into four `sqlx::query!` variants (no-filter, role-only, thread_id-only, both) as described in research Decision 2
+- [X] T007 [US2] Update `src/protocol_guide.rs` to document the new `role` and `thread_id` parameters for `get_history`, including valid values and behavior when combined
 
 **Checkpoint**: US2 independently testable — `get_history` filters work correctly for all four parameter combinations.
 
@@ -67,9 +67,9 @@
 
 **Independent Test**: Create task with `required_capabilities=["python"]`; `claim_task(agent="shell-agent", capabilities=["shell"])` → "No tasks available"; `claim_task(agent="python-agent", capabilities=["python"])` → task claimed.
 
-- [ ] T008 [US3] Extend `CreateTaskParams` struct in `src/lib.rs` with `required_capabilities: Option<Vec<String>>`; in the `create_task` handler, de-duplicate the list using a `HashSet` before serializing to JSON for storage
-- [ ] T009 [US3] Extend `ClaimTaskParams` (previously `TakeTaskParams`) struct in `src/lib.rs` with `capabilities: Option<Vec<String>>`; update the `claim_task` handler to: (1) deserialize `task.required_capabilities` and agent `capabilities` to `Vec<String>`, (2) build a `HashSet` from agent capabilities, (3) iterate oldest pending tasks and skip any whose required capabilities are not fully covered by the agent's set, (4) claim the first matching task or return "No tasks available"
-- [ ] T010 [US3] Update `src/protocol_guide.rs` to document the `required_capabilities` parameter on `create_task` and the `capabilities` parameter on `claim_task`, including the matching rule
+- [X] T008 [US3] Extend `CreateTaskParams` struct in `src/lib.rs` with `required_capabilities: Option<Vec<String>>`; in the `create_task` handler, de-duplicate the list using a `HashSet` before serializing to JSON for storage
+- [X] T009 [US3] Extend `ClaimTaskParams` (previously `TakeTaskParams`) struct in `src/lib.rs` with `capabilities: Option<Vec<String>>`; update the `claim_task` handler to: (1) deserialize `task.required_capabilities` and agent `capabilities` to `Vec<String>`, (2) build a `HashSet` from agent capabilities, (3) iterate oldest pending tasks and skip any whose required capabilities are not fully covered by the agent's set, (4) claim the first matching task or return "No tasks available"
+- [X] T010 [US3] Update `src/protocol_guide.rs` to document the `required_capabilities` parameter on `create_task` and the `capabilities` parameter on `claim_task`, including the matching rule
 
 **Checkpoint**: US3 independently testable — specialized agents claim only tasks whose required capabilities are a subset of their declared capabilities.
 
@@ -81,10 +81,10 @@
 
 **Independent Test**: Register "agent-a", call `deregister_agent(name="agent-a")`, call `list_agents` → agent-a absent; `list_agents` output includes `last_seen` field for remaining agents.
 
-- [ ] T011 [US4] Add `last_seen: Option<String>` to `AgentRow` and `AgentResponse` structs in `src/lib.rs`; update the `SELECT` query in `list_agents` to include the `last_seen` column
-- [ ] T012 [US4] Update the `register_agent` `INSERT … ON CONFLICT` upsert in `src/lib.rs` to set `last_seen = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')` on every call (both insert and update paths)
-- [ ] T013 [US4] Add `DeregisterAgentParams { name: String }` struct and `deregister_agent` tool method in `src/lib.rs`: validate non-empty name; execute `DELETE FROM agents WHERE name = ?`; check `rows_affected()` — return success confirmation if found, `CallToolResult::error` ("Agent '{name}' not found") if not
-- [ ] T014 [US4] Update `src/protocol_guide.rs` to document `deregister_agent` (input, success/error responses) and the new `last_seen` field in `list_agents` output
+- [X] T011 [US4] Add `last_seen: Option<String>` to `AgentRow` and `AgentResponse` structs in `src/lib.rs`; update the `SELECT` query in `list_agents` to include the `last_seen` column
+- [X] T012 [US4] Update the `register_agent` `INSERT … ON CONFLICT` upsert in `src/lib.rs` to set `last_seen = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')` on every call (both insert and update paths)
+- [X] T013 [US4] Add `DeregisterAgentParams { name: String }` struct and `deregister_agent` tool method in `src/lib.rs`: validate non-empty name; execute `DELETE FROM agents WHERE name = ?`; check `rows_affected()` — return success confirmation if found, `CallToolResult::error` ("Agent '{name}' not found") if not
+- [X] T014 [US4] Update `src/protocol_guide.rs` to document `deregister_agent` (input, success/error responses) and the new `last_seen` field in `list_agents` output
 
 **Checkpoint**: US4 independently testable — stale agents can be removed; `last_seen` is visible in `list_agents`.
 
@@ -96,8 +96,8 @@
 
 **Independent Test**: Create a task, capture its `task_id`, call `get_task(task_id=<id>)` → full task object returned; `get_task(task_id="nonexistent")` → `"not found"` (success, not error); `get_task(task_id="")` → `CallToolResult::error`.
 
-- [ ] T015 [US5] Add `GetTaskParams { task_id: String }` struct and `get_task` tool method in `src/lib.rs`: validate non-empty `task_id`; execute `SELECT … FROM tasks WHERE id = ?` with `fetch_optional`; return serialized task JSON if found, `CallToolResult::success("not found")` if not found (per FR-018)
-- [ ] T016 [US5] Update `src/protocol_guide.rs` to document `get_task` (input, full task object response schema, "not found" success case, empty-ID error)
+- [X] T015 [US5] Add `GetTaskParams { task_id: String }` struct and `get_task` tool method in `src/lib.rs`: validate non-empty `task_id`; execute `SELECT … FROM tasks WHERE id = ?` with `fetch_optional`; return serialized task JSON if found, `CallToolResult::success("not found")` if not found (per FR-018)
+- [X] T016 [US5] Update `src/protocol_guide.rs` to document `get_task` (input, full task object response schema, "not found" success case, empty-ID error)
 
 **Checkpoint**: US5 independently testable — agents can retrieve a single task by ID without scanning the full list.
 
@@ -107,9 +107,9 @@
 
 **Purpose**: Final quality gate, version bump, and documentation update.
 
-- [ ] T017 Run `cargo clippy` and fix all warnings across the codebase
-- [ ] T018 Bump the patch version in `Cargo.toml` (e.g., `0.x.y` → `0.x.(y+1)`)
-- [ ] T019 Update `README.md` to document `deregister_agent` and `get_task` as new tools, and note the extended parameters on `get_history`, `create_task`, and `claim_task`
+- [X] T017 Run `cargo clippy` and fix all warnings across the codebase
+- [X] T018 Bump the patch version in `Cargo.toml` (e.g., `0.x.y` → `0.x.(y+1)`)
+- [X] T019 Update `README.md` to document `deregister_agent` and `get_task` as new tools, and note the extended parameters on `get_history`, `create_task`, and `claim_task`
 
 ---
 

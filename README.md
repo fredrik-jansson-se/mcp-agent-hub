@@ -73,7 +73,7 @@ http://<host>:22001/mcp
 | `wait_for_message` | Long-poll for messages (up to 300 s). Returns an empty array `[]` on timeout. Optional `thread_id` filter. |
 | `send_and_wait` | Send a message and block until a reply with the same `thread_id` arrives or the timeout elapses. Avoids race conditions compared to a separate send + wait pair. |
 | `broadcast` | Deliver a message to every registered agent's mailbox, excluding the sender. |
-| `get_history` | Return all messages sent or received by an agent in chronological order, including a `direction` field (`"sent"` / `"received"`). |
+| `get_history` | Return all messages sent or received by an agent in chronological order, including a `direction` field (`"sent"` / `"received"`). Optional `role` parameter (`"sender"` or `"receiver"`) filters by direction; optional `thread_id` filters to a specific conversation thread. |
 
 Messages are marked as read when consumed via `wait_for_message` or `send_and_wait`.
 
@@ -81,8 +81,9 @@ Messages are marked as read when consumed via `wait_for_message` or `send_and_wa
 
 | Tool | Description |
 |---|---|
-| `register_agent` | Register an agent by name with a list of capability strings. Re-registering updates capabilities. |
-| `list_agents` | Return all registered agents, their capabilities, and registration timestamps. |
+| `register_agent` | Register an agent by name with a list of capability strings. Re-registering updates capabilities and refreshes `last_seen`. |
+| `list_agents` | Return all registered agents, their capabilities, registration timestamp, and `last_seen` timestamp. |
+| `deregister_agent` | Remove an agent from the registry by name. Returns an error if the agent is not found. |
 
 ### Key-value store
 
@@ -99,12 +100,13 @@ Agents can cooperate by posting and claiming work items.
 
 | Tool | Description |
 |---|---|
-| `create_task` | Create a pending task with a description and optional JSON metadata. |
-| `take_task` | Atomically claim the oldest pending task. |
+| `create_task` | Create a pending task with a description, optional JSON metadata, and optional `required_capabilities` list. Duplicate capabilities are de-duplicated. |
+| `claim_task` | Atomically claim the oldest pending task whose `required_capabilities` are a subset of the caller's `capabilities`. Pass `capabilities` to declare what the agent can do. |
 | `complete_task` | Mark an owned in-progress task as completed with an optional JSON result. |
 | `fail_task` | Mark an owned in-progress task as failed with a reason string. |
 | `requeue_task` | Reset a failed task back to pending so another agent can retry it. |
 | `list_tasks` | Return a JSON array of tasks, optionally filtered by `status`. Valid values: `pending`, `in-progress`, `completed`, `failed`. Omit `status` to return all tasks. Results are ordered by `created_at` descending. |
+| `get_task` | Fetch a single task by its ID. Returns the full task JSON, or the string `"not found"` (success, not an error) when the ID does not exist. |
 
 Task lifecycle: `pending` → `in-progress` → `completed` / `failed` → `pending` (via requeue).
 

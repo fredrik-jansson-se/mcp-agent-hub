@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, description, metadata, status, owner_agent, result, failure_reason, created_at, updated_at FROM tasks WHERE status = ? ORDER BY created_at DESC",
+  "query": "SELECT id, description, metadata, status, owner_agent, required_capabilities, result, failure_reason, created_at, updated_at FROM tasks ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -29,28 +29,33 @@
         "type_info": "Text"
       },
       {
-        "name": "result",
+        "name": "required_capabilities",
         "ordinal": 5,
         "type_info": "Text"
       },
       {
-        "name": "failure_reason",
+        "name": "result",
         "ordinal": 6,
         "type_info": "Text"
       },
       {
-        "name": "created_at",
+        "name": "failure_reason",
         "ordinal": 7,
         "type_info": "Text"
       },
       {
-        "name": "updated_at",
+        "name": "created_at",
         "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 9,
         "type_info": "Text"
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -58,11 +63,12 @@
       true,
       false,
       true,
+      false,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "287f10dc94265ed2982bcba7b8c4539add5dea2e51773134f85103a33133fdb6"
+  "hash": "9a41a6342398d80c584035f75d47ca62958d3c1f3e618f3c0a21731188f82366"
 }

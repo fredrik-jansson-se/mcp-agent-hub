@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, capabilities, registered_at FROM agents ORDER BY name",
+  "query": "SELECT name, capabilities, registered_at, last_seen FROM agents ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -17,6 +17,11 @@
         "name": "registered_at",
         "ordinal": 2,
         "type_info": "Text"
+      },
+      {
+        "name": "last_seen",
+        "ordinal": 3,
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -25,8 +30,9 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "bbcb07b0a1b4c1de15a32ec77b5b8b011f79b55d6036a0fffadafc81f4bca0ff"
+  "hash": "162a32ac315973b008c024c31ec136ec3a98a3d6518ce31387a29fffbd028faa"
 }

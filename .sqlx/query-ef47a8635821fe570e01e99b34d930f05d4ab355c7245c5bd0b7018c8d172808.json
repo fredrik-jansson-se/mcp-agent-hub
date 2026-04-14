@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, description, metadata, status, owner_agent, required_capabilities, result, failure_reason, created_at, updated_at FROM tasks WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "metadata",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "owner_agent",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "required_capabilities",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "result",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_reason",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 9,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "ef47a8635821fe570e01e99b34d930f05d4ab355c7245c5bd0b7018c8d172808"
+}

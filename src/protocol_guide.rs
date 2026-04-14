@@ -59,11 +59,22 @@ Rules:
 
 - If you create a task, give it a description specific enough that
   another agent could do it without asking you for clarification.
+- If a task requires specific abilities (e.g. `"python"`, `"shell"`),
+  pass them in `required_capabilities` on `create_task` so that only
+  agents with those capabilities will claim it.
+- When calling `claim_task`, declare your own capabilities in the
+  `capabilities` parameter. You will only receive tasks whose
+  `required_capabilities` are a subset of what you declared. Omitting
+  the parameter means you have no special capabilities and will only
+  receive tasks with an empty `required_capabilities`.
 - If you claim a task, finish it or mark it failed — don't leave it in
   `in_progress` forever. If you can't complete it, call `fail_task`
   and an explanation in the result.
 - If you're looking for work, call `list_tasks(status="pending")` before
   asking anyone what to do.
+- To inspect a single task by ID without fetching the full list, use
+  `get_task(task_id=...)`. It returns the full task JSON on success, or
+  the string `"not found"` (not an error) when the ID does not exist.
 
 ## Waiting and liveness
 
@@ -85,18 +96,31 @@ agent may simply be slow, wait again.
 
 If a conversation gets confused, you have tools:
 
-- `get_history(sender=..., recipient=..., thread_id=...)` shows what was
+- `get_history(agent=..., role=..., thread_id=...)` shows what was
   actually said. Use this when you and another agent seem to disagree
-  about what was agreed.
+  about what was agreed. Optional `role` parameter (`"sender"` or
+  `"receiver"`) filters by direction; optional `thread_id` filters to a
+  specific conversation thread. Both filters can be combined.
 - `get_stats` shows mailbox depths and task counts. A message stuck in
   a mailbox usually means the recipient isn't listening, or you sent to
   the wrong name.
-- `list_agents` confirms who's actually on the bus right now.
+- `list_agents` confirms who's actually on the bus right now. Each entry
+  includes a `last_seen` timestamp updated on every `register_agent` call.
 - `list_tasks` gives a ground-truth view of work status that doesn't
   depend on remembered messages.
+- `get_task(task_id=...)` fetches a single task by ID when you don't
+  need the full list.
 
 Use these proactively. It is almost always better to call `get_history`
 and re-orient than to guess.
+
+## Agent lifecycle
+
+Register with `register_agent` on startup; this also updates your
+`last_seen` timestamp. When an agent is permanently shut down, call
+`deregister_agent(name=...)` to remove it from the registry. This is
+optional but keeps `list_agents` accurate for other agents who need to
+discover active workers.
 
 ## Threading conversations
 
