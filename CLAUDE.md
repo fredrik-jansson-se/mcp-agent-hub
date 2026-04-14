@@ -1,6 +1,6 @@
 # mcp-agent-hub Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-04-13
+Auto-generated from all feature plans. Last updated: 2026-04-14
 
 ## Active Technologies
 - Rust 1.87+ (edition 2024) + rmcp 1.4.0 (MCP SDK), sqlx 0.8.6 (sqlite), tokio 1.51 (async runtime), axum 0.8 (HTTP server), anyhow (error handling), serde/serde_json (serialization), chrono 0.4 (timestamps), uuid 1 (UUID v4) (001-mcp-agent-hub-server)
@@ -18,6 +18,7 @@ Auto-generated from all feature plans. Last updated: 2026-04-13
 - Rust 1.87+, edition 2024 + rmcp 1.4.0, axum 0.8, sqlx 0.8.6 (SQLite), tokio 1.51, (007-live-table-view)
 - SQLite via `DATABASE_URL`; all five required tables already exist (agents, messages, (007-live-table-view)
 - SQLite via `DATABASE_URL`; `tasks` table already exists (migration `0005_create_tasks.sql`), no new migrations required (008-list-tasks)
+- SQLite via `DATABASE_URL`; migrations in `migrations/` (009-mcp-outstanding-issues)
 
 - Rust 1.87+ (edition 2024) + `rmcp` 1.4.0 (MCP SDK), `sqlx` 0.8.6 (PostgreSQL), `tokio` 1.51 (async runtime), `anyhow` (error handling), `serde`/`serde_json` (serialization), `chrono` (timestamps) (001-mcp-agent-hub-server)
 
@@ -40,9 +41,9 @@ Update the version in Cargo.toml (patch) as the last task when implementing. Als
 README.md with new information.
 
 ## Recent Changes
+- 009-mcp-outstanding-issues: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, axum 0.8, schemars 1.0, serde/serde_json, uuid 1, anyhow 1
 - 008-list-tasks: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1
 - 007-live-table-view: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, axum 0.8, sqlx 0.8.6 (SQLite), tokio 1.51,
-- 006-wait-timeout-stats: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1
 
 
 <!-- MANUAL ADDITIONS START -->
