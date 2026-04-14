@@ -103,7 +103,7 @@ An agent that holds a task ID (from a prior `create_task` or `claim_task` call) 
 - What happens when `set_shared_value` is called with an empty key? The tool must return a structured error.
 - What happens when `get_history` is called with `role=""` (empty string)? It must return the same error as an invalid role value.
 - What happens when `claim_task` is called with `capabilities` containing duplicate entries? Duplicates are ignored; the effective set is de-duplicated.
-- What happens when `create_task` is called with duplicate entries in `required_capabilities`? Duplicates are stored or de-duplicated — behavior is consistent with capability matching.
+- What happens when `create_task` is called with duplicate entries in `required_capabilities`? Duplicates are de-duplicated on write; the stored value is always a clean set.
 - What happens when an agent is deregistered while it owns an in-progress task? The task remains in-progress; deregistration only affects the registry, not active task ownership.
 - What happens when `get_task` is called with a syntactically valid but non-existent ID? A "not found" response is returned consistently.
 
@@ -121,7 +121,7 @@ An agent that holds a task ID (from a prior `create_task` or `claim_task` call) 
 
 **Capability-Scoped Task Claiming**
 
-- **FR-006**: The `create_task` tool MUST accept a new optional `required_capabilities` parameter (list of strings, defaults to empty).
+- **FR-006**: The `create_task` tool MUST accept a new optional `required_capabilities` parameter (list of strings, defaults to empty). Duplicate entries MUST be de-duplicated on write so the stored value is always a clean set.
 - **FR-007**: The `claim_task` tool MUST accept a new optional `capabilities` parameter (list of strings representing the calling agent's capabilities, defaults to empty).
 - **FR-008**: `claim_task` MUST only consider tasks whose `required_capabilities` list is a subset of (or equal to) the calling agent's `capabilities` list.
 - **FR-009**: A task with an empty `required_capabilities` list MUST be claimable by any agent regardless of the agent's declared capabilities.
@@ -129,7 +129,7 @@ An agent that holds a task ID (from a prior `create_task` or `claim_task` call) 
 
 **Agent Deregistration**
 
-- **FR-011**: The system MUST expose a `deregister_agent` tool that accepts a `name` parameter and removes the matching agent from the registry.
+- **FR-011**: The system MUST expose a `deregister_agent` tool that accepts a `name` parameter and removes the matching agent from the registry. Any caller may deregister any agent by name; no per-caller authorization is required.
 - **FR-012**: `deregister_agent` MUST return a success confirmation when the agent is found and removed.
 - **FR-013**: `deregister_agent` MUST return a structured "not found" error when no agent with the given name exists.
 - **FR-014**: `deregister_agent` MUST return a structured error when called with an empty name.
@@ -159,6 +159,13 @@ An agent that holds a task ID (from a prior `create_task` or `claim_task` call) 
 - **SC-004**: `list_agents` reflects only currently registered agents within one `deregister_agent` call; stale entries do not persist across calls.
 - **SC-005**: `get_task` returns the correct task object for any valid existing ID; agents can check a single task without processing the full task list.
 - **SC-006**: All five changes are independently deliverable and testable without the others being present.
+
+## Clarifications
+
+### Session 2026-04-14
+
+- Q: For `deregister_agent`, should any caller be permitted to deregister any agent by name, or only the agent itself? → A: Any caller can deregister any agent by name (open registry management; no per-caller authorization required).
+- Q: When `create_task` receives duplicate entries in `required_capabilities`, should the server normalize/de-duplicate on write or store as-is and de-duplicate at match time? → A: De-duplicate on write; stored value is always a clean set.
 
 ## Assumptions
 
