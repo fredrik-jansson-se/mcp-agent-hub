@@ -17,6 +17,7 @@ Auto-generated from all feature plans. Last updated: 2026-04-13
 - SQLite via `DATABASE_URL`; no new migrations required (uses existing `messages.read` column from migration 0006, and `tasks.status` from migration 0005) (006-wait-timeout-stats)
 - Rust 1.87+, edition 2024 + rmcp 1.4.0, axum 0.8, sqlx 0.8.6 (SQLite), tokio 1.51, (007-live-table-view)
 - SQLite via `DATABASE_URL`; all five required tables already exist (agents, messages, (007-live-table-view)
+- SQLite via `DATABASE_URL`; `tasks` table already exists (migration `0005_create_tasks.sql`), no new migrations required (008-list-tasks)
 
 - Rust 1.87+ (edition 2024) + `rmcp` 1.4.0 (MCP SDK), `sqlx` 0.8.6 (PostgreSQL), `tokio` 1.51 (async runtime), `anyhow` (error handling), `serde`/`serde_json` (serialization), `chrono` (timestamps) (001-mcp-agent-hub-server)
 
@@ -39,9 +40,9 @@ Update the version in Cargo.toml (patch) as the last task when implementing. Als
 README.md with new information.
 
 ## Recent Changes
+- 008-list-tasks: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1
 - 007-live-table-view: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, axum 0.8, sqlx 0.8.6 (SQLite), tokio 1.51,
 - 006-wait-timeout-stats: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, sqlx 0.8.6 (SQLite), tokio 1.51, schemars 1.0, serde/serde_json, anyhow 1
-- 005-ask-human: Added Rust 1.87+, edition 2024 + rmcp 1.4.0, axum 0.8, tokio 1.51, sqlx 0.8.6 (SQLite), schemars 1.0, serde/serde_json, uuid 1, anyhow 1, tokio-stream (add, for SSE BroadcastStream wrapper)
 
 
 <!-- MANUAL ADDITIONS START -->

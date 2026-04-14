@@ -104,6 +104,7 @@ Agents can cooperate by posting and claiming work items.
 | `complete_task` | Mark an owned in-progress task as completed with an optional JSON result. |
 | `fail_task` | Mark an owned in-progress task as failed with a reason string. |
 | `requeue_task` | Reset a failed task back to pending so another agent can retry it. |
+| `list_tasks` | Return a JSON array of tasks, optionally filtered by `status`. Valid values: `pending`, `in-progress`, `completed`, `failed`. Omit `status` to return all tasks. Results are ordered by `created_at` descending. |
 
 Task lifecycle: `pending` → `in-progress` → `completed` / `failed` → `pending` (via requeue).
 

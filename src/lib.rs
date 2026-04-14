@@ -132,6 +132,12 @@ pub struct GetValueParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteValueParams {
+    /// The key to look up in the key-value store.
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetValueParams {
     /// The key to store under.
     pub key: String,
@@ -177,6 +183,13 @@ pub struct FailTaskParams {
 pub struct RequeueTaskParams {
     /// The ID of the failed task to requeue.
     pub task_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListTasksParams {
+    /// Filter tasks by status. Valid values: `pending`, `in-progress`, `completed`, `failed`.
+    /// When omitted, all tasks across all statuses are returned.
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -447,7 +460,9 @@ impl MailboxServer {
     }
 
     /// Return a diagnostic snapshot: unread message counts per recipient and task counts per status.
-    #[tool(description = "Return a diagnostic snapshot: unread message counts per recipient and task counts per status.")]
+    #[tool(
+        description = "Return a diagnostic snapshot: unread message counts per recipient and task counts per status."
+    )]
     pub async fn get_stats(&self) -> CallToolResult {
         let mailbox_rows = sqlx::query!(
             "SELECT receiver, COUNT(*) AS cnt FROM messages WHERE read = 0 GROUP BY receiver ORDER BY receiver",
@@ -463,11 +478,9 @@ impl MailboxServer {
             Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
         };
 
-        let task_rows = sqlx::query!(
-            "SELECT status, COUNT(*) AS cnt FROM tasks GROUP BY status",
-        )
-        .fetch_all(&self.pool)
-        .await;
+        let task_rows = sqlx::query!("SELECT status, COUNT(*) AS cnt FROM tasks GROUP BY status",)
+            .fetch_all(&self.pool)
+            .await;
 
         let tasks = match task_rows {
             Ok(rows) => rows
@@ -613,6 +626,27 @@ impl MailboxServer {
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
+    /// Retrieve a JSON value from the global key-value store.
+    ///
+    /// Returns the stored JSON string, or `"not found"` if the key does not exist.
+    #[tool(description = "Returns the list of all shared value keys")]
+    pub async fn list_shared_value_keys(
+        &self,
+    ) -> CallToolResult {
+        match sqlx::query!("SELECT key FROM kv_store")
+            .fetch_optional(&self.pool)
+            .await
+        {
+            Ok(rows) => {
+                let keys: Vec<String> = rows.into_iter().map(|row| row.key).collect();
+                match serde_json::to_string(&keys) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                }
+            }
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
 
     /// Retrieve a JSON value from the global key-value store.
     ///
@@ -620,7 +654,7 @@ impl MailboxServer {
     #[tool(
         description = "Retrieve a JSON value from the global key-value store by key. Returns \"not found\" for missing keys."
     )]
-    pub async fn get_value(
+    pub async fn get_shared_value(
         &self,
         Parameters(params): Parameters<GetValueParams>,
     ) -> CallToolResult {
@@ -641,7 +675,7 @@ impl MailboxServer {
     #[tool(
         description = "Store a JSON value in the global key-value store. Overwrites any existing value for the key."
     )]
-    pub async fn set_value(
+    pub async fn set_shared_value(
         &self,
         Parameters(params): Parameters<SetValueParams>,
     ) -> CallToolResult {
@@ -664,6 +698,24 @@ impl MailboxServer {
         .await
         {
             Ok(_) => CallToolResult::success(vec![Content::text("Value stored")]),
+            Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+        }
+    }
+
+    /// Delete a JSON value from the global key-value store
+    #[tool(description = "Delete a JSON value in the global key-value store.")]
+    pub async fn delete_shared_value(
+        &self,
+        Parameters(params): Parameters<DeleteValueParams>,
+    ) -> CallToolResult {
+        if params.key.is_empty() {
+            return CallToolResult::error(vec![Content::text("key must be non-empty")]);
+        }
+        match sqlx::query!("DELETE FROM kv_store WHERE key = ?", params.key)
+            .fetch_optional(&self.pool)
+            .await
+        {
+            Ok(_) => CallToolResult::success(vec![Content::text("not found")]),
             Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
         }
     }
@@ -941,23 +993,24 @@ impl MailboxServer {
         }
 
         // Fetch submitted_at for the SSE payload.
-        let submitted_at = match sqlx::query!(
-            "SELECT submitted_at FROM questions WHERE id = ?",
-            id,
-        )
-        .fetch_one(&self.ask_human_state.pool)
-        .await
-        {
-            Ok(row) => row.submitted_at,
-            Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
-        };
+        let submitted_at =
+            match sqlx::query!("SELECT submitted_at FROM questions WHERE id = ?", id,)
+                .fetch_one(&self.ask_human_state.pool)
+                .await
+            {
+                Ok(row) => row.submitted_at,
+                Err(e) => return CallToolResult::error(vec![Content::text(e.to_string())]),
+            };
 
         // Broadcast SSE.
-        let _ = self.ask_human_state.sse_tx.send(ask_human::SsePayload::QuestionAdded {
-            id: id.clone(),
-            question_text: params.question.clone(),
-            submitted_at,
-        });
+        let _ = self
+            .ask_human_state
+            .sse_tx
+            .send(ask_human::SsePayload::QuestionAdded {
+                id: id.clone(),
+                question_text: params.question.clone(),
+                submitted_at,
+            });
 
         // Create oneshot channel and store sender.
         let (tx, rx) = tokio::sync::oneshot::channel::<String>();
@@ -971,12 +1024,9 @@ impl MailboxServer {
         match tokio::time::timeout(self.ask_human_state.timeout, rx).await {
             Ok(Ok(answer)) => {
                 // Update SQLite status.
-                let _ = sqlx::query!(
-                    "UPDATE questions SET status = 'answered' WHERE id = ?",
-                    id,
-                )
-                .execute(&self.ask_human_state.pool)
-                .await;
+                let _ = sqlx::query!("UPDATE questions SET status = 'answered' WHERE id = ?", id,)
+                    .execute(&self.ask_human_state.pool)
+                    .await;
                 // Broadcast answered event.
                 let _ = self
                     .ask_human_state
@@ -992,12 +1042,9 @@ impl MailboxServer {
                 // Remove sender if still present.
                 self.ask_human_state.pending.lock().unwrap().remove(&id);
                 // Update SQLite status.
-                let _ = sqlx::query!(
-                    "UPDATE questions SET status = 'timed-out' WHERE id = ?",
-                    id,
-                )
-                .execute(&self.ask_human_state.pool)
-                .await;
+                let _ = sqlx::query!("UPDATE questions SET status = 'timed-out' WHERE id = ?", id,)
+                    .execute(&self.ask_human_state.pool)
+                    .await;
                 // Broadcast timed-out event.
                 let _ = self
                     .ask_human_state
@@ -1006,6 +1053,62 @@ impl MailboxServer {
                 CallToolResult::error(vec![Content::text(format!(
                     "No answer received within {timeout_secs} seconds"
                 ))])
+            }
+        }
+    }
+
+    /// List tasks from the task queue, optionally filtered by status.
+    ///
+    /// When `status` is provided it must be one of the four known values; an invalid value
+    /// returns a structured error before any database interaction. When `status` is omitted
+    /// all tasks across all statuses are returned. Both branches return a JSON array ordered
+    /// by `created_at` descending; an empty result set serializes as `[]`.
+    #[tool(
+        description = "List tasks from the task queue, optionally filtered by status. Returns a JSON array of task objects ordered by created_at descending. Valid status values: pending, in-progress, completed, failed."
+    )]
+    pub async fn list_tasks(
+        &self,
+        Parameters(params): Parameters<ListTasksParams>,
+    ) -> CallToolResult {
+        const VALID_STATUSES: &[&str] = &["pending", "in-progress", "completed", "failed"];
+
+        if let Some(ref s) = params.status {
+            if !VALID_STATUSES.contains(&s.as_str()) {
+                return CallToolResult::error(vec![Content::text(format!(
+                    "invalid status \"{s}\"; valid values are: pending, in-progress, completed, failed"
+                ))]);
+            }
+            // Filtered query — returns only tasks matching the validated status.
+            match sqlx::query_as!(
+                Task,
+                "SELECT id, description, metadata, status, owner_agent, result, failure_reason, \
+                 created_at, updated_at FROM tasks WHERE status = ? ORDER BY created_at DESC",
+                s,
+            )
+            .fetch_all(&self.pool)
+            .await
+            {
+                Ok(rows) => match serde_json::to_string(&rows) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                },
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+            }
+        } else {
+            // Unfiltered query — returns all tasks across all statuses.
+            match sqlx::query_as!(
+                Task,
+                "SELECT id, description, metadata, status, owner_agent, result, failure_reason, \
+                 created_at, updated_at FROM tasks ORDER BY created_at DESC",
+            )
+            .fetch_all(&self.pool)
+            .await
+            {
+                Ok(rows) => match serde_json::to_string(&rows) {
+                    Ok(json) => CallToolResult::success(vec![Content::text(json)]),
+                    Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
+                },
+                Err(e) => CallToolResult::error(vec![Content::text(e.to_string())]),
             }
         }
     }
@@ -1068,7 +1171,12 @@ pub async fn run() -> anyhow::Result<()> {
 
     let ask_state_clone = Arc::clone(&ask_state);
     let service = StreamableHttpService::new(
-        move || Ok(MailboxServer::new(pool.clone(), Arc::clone(&ask_state_clone))),
+        move || {
+            Ok(MailboxServer::new(
+                pool.clone(),
+                Arc::clone(&ask_state_clone),
+            ))
+        },
         LocalSessionManager::default().into(),
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
@@ -1076,7 +1184,10 @@ pub async fn run() -> anyhow::Result<()> {
     let router = axum::Router::new()
         .nest_service("/mcp", service)
         .route("/", axum::routing::get(ask_human::serve_index))
-        .route("/api/questions", axum::routing::get(ask_human::list_questions))
+        .route(
+            "/api/questions",
+            axum::routing::get(ask_human::list_questions),
+        )
         .route(
             "/api/questions/events",
             axum::routing::get(ask_human::sse_events),
@@ -1085,11 +1196,23 @@ pub async fn run() -> anyhow::Result<()> {
             "/api/questions/{id}/answer",
             axum::routing::post(ask_human::submit_answer),
         )
-        .route("/api/data/agents", axum::routing::get(ask_human::get_agents_data))
-        .route("/api/data/messages", axum::routing::get(ask_human::get_messages_data))
+        .route(
+            "/api/data/agents",
+            axum::routing::get(ask_human::get_agents_data),
+        )
+        .route(
+            "/api/data/messages",
+            axum::routing::get(ask_human::get_messages_data),
+        )
         .route("/api/data/kv", axum::routing::get(ask_human::get_kv_data))
-        .route("/api/data/tasks", axum::routing::get(ask_human::get_tasks_data))
-        .route("/api/data/questions", axum::routing::get(ask_human::get_questions_data))
+        .route(
+            "/api/data/tasks",
+            axum::routing::get(ask_human::get_tasks_data),
+        )
+        .route(
+            "/api/data/questions",
+            axum::routing::get(ask_human::get_questions_data),
+        )
         .with_state(ask_state);
 
     let port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());

@@ -45,7 +45,7 @@ pasted inline.
 
 ## Task queue
 
-Use `create_task` / `claim_task` / `complete_task` when work can be
+Use `create_task` / `claim_task` / `complete_task` / `fail_task` when work can be
 decomposed into independent units. This is better than a long chain of
 messages because:
 
@@ -60,8 +60,8 @@ Rules:
 - If you create a task, give it a description specific enough that
   another agent could do it without asking you for clarification.
 - If you claim a task, finish it or mark it failed — don't leave it in
-  `in_progress` forever. If you can't complete it, call `complete_task`
-  with status="failed" and an explanation in the result.
+  `in_progress` forever. If you can't complete it, call `fail_task`
+  and an explanation in the result.
 - If you're looking for work, call `list_tasks(status="pending")` before
   asking anyone what to do.
 
